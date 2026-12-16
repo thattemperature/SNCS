@@ -1,0 +1,50 @@
+#+TITLE: Development Document
+
+* Overview
+
+Simple NixOS Configuration System (SNCS)
+
+Key points:
+- based on flake-parts
+- recommend to divide configurations into multiple flakes
+- provide a library of functions
+- helper functions to define NixOS and home manager modules
+- control the data flow between modules
+- write the dependencies between modules explicitly
+- auto generate assertions to ensure the rules
+- sufficient test cases to the library
+
+* Design
+
+There are four core elements: hosts, interfaces, features, and bridges
+
+** Hosts
+
+Generate a full configuration with enabled features specified
+
+- typed: NixOS hosts generate NixOS configurations and home manager
+  hosts generate home manager configurations
+
+** Interfaces
+
+Define some options for the data exchange between features
+
+- inputs option: features can write data to it but cannot read
+- outputs option: features can read data from it but the value only
+  depends on the inputs
+- keep same in different module type
+
+** Features
+
+Minimal units contain the real configuration snippets
+
+- requires: list of interfaces can be read (must exist)
+- extends: list of interfaces can be written (could be absent)
+  (requires and extends should not overlap)
+- could define NixOS and home manager modules in one place
+
+** Bridges
+
+Convert a host to a feature with different module type
+
+- modules type hierarchy: only home manger host to NixOS feature
