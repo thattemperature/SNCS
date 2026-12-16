@@ -23,6 +23,7 @@ let
   homeManagerModules = sncsVar.homeManagerModuleName;
   interfaceOptions = sncsVar.interfaceOptionsName;
   interfaceInputs = sncsVar.interfaceInputOptionsName;
+  interfaceOutputs = sncsVar.interfaceOutputOptionsName;
 
   fullName = sncsLib.mkFeatureName name;
   requiresFullNames = sncsLib.getInterfaceNames requires;
@@ -30,6 +31,7 @@ let
 in
 {
 
+  # Save the metadata in a special module
   flake."${metadataModules}".name = {
     name = "${fullName}";
     inherit requires extends;
@@ -38,16 +40,23 @@ in
   flake."${nixosModules}"."${fullName}" =
     { config, lib, ... }:
     let
+      # Filter out other config to control the data flow
       realRequires = lib.getAttrs requiresFullNames config."${interfaceOptions}"."${interfaceInputs}";
       commonPart = commonModule realRequires;
       specialPart = nixosModule realRequires;
+      # Should not touch the interfaces here
       commonAssertion = !(commonPart ? "${interfaceOptions}");
       specialAssertion = !(specialPart ? "${interfaceOptions}");
+      # Push data to extends
+      extendPart = extendModule realRequires;
     in
     {
       config = lib.mkMerge [
         commonPart
         specialPart
+        {
+          "${interfaceOptions}"."${interfaceOutputs}" = extendPart;
+        }
         {
           assertions = [
             {
@@ -63,6 +72,7 @@ in
       ];
     };
 
+  # Just like nixosModules
   flake."${homeManagerModules}"."${fullName}" =
     { config, lib, ... }:
     let
@@ -71,11 +81,15 @@ in
       specialPart = homeManagerModule realRequires;
       commonAssertion = !(commonPart ? "${interfaceOptions}");
       specialAssertion = !(specialPart ? "${interfaceOptions}");
+      extendPart = extendModule realRequires;
     in
     {
       config = lib.mkMerge [
         commonPart
         specialPart
+        {
+          "${interfaceOptions}"."${interfaceOutputs}" = extendPart;
+        }
         {
           assertions = [
             {
@@ -92,5 +106,3 @@ in
     };
 
 }
-
-# TODO: extend module logic
