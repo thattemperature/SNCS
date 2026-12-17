@@ -1,8 +1,8 @@
 # Attributes from source
 {
   name, # :str
-  requires, # :functionTo (listOf attrs)
-  extends, # :functionTo (listOf attrs)
+  requires, # :functionTo (listOf interfaceType)
+  extends, # :functionTo (listOf interfaceType)
   extendModule, # :functionTo attrs
   commonModule, # :functionTo attrs
   nixosModule, # :functionTo attrs
@@ -33,15 +33,17 @@ in
 
   # Save the metadata in a special module
   flake."${metadataModules}".name = {
-    name = "${fullName}";
+    name = fullName;
     inherit requires extends;
   };
 
   flake."${nixosModules}"."${fullName}" =
-    { config, lib, ... }:
+    { config, ... }:
     let
       # Filter out other config to control the data flow
-      realRequires = lib.getAttrs requiresFullNames config."${interfaceOptions}"."${interfaceOutputs}";
+      realRequires =
+        sncsLib.getAttrs requiresFullNames
+          config."${interfaceOptions}"."${interfaceOutputs}";
       commonPart = commonModule realRequires;
       specialPart = nixosModule realRequires;
       # Should not touch the interfaces here
@@ -51,7 +53,7 @@ in
       extendPart = extendModule realRequires;
     in
     {
-      config = lib.mkMerge [
+      config = sncsLib.mkMerge [
         commonPart
         specialPart
         {
@@ -74,9 +76,11 @@ in
 
   # Just like nixosModules
   flake."${homeManagerModules}"."${fullName}" =
-    { config, lib, ... }:
+    { config, ... }:
     let
-      realRequires = lib.getAttrs requiresFullNames config."${interfaceOptions}"."${interfaceOutputs}";
+      realRequires =
+        sncsLib.getAttrs requiresFullNames
+          config."${interfaceOptions}"."${interfaceOutputs}";
       commonPart = commonModule realRequires;
       specialPart = homeManagerModule realRequires;
       commonAssertion = !(commonPart ? "${interfaceOptions}");
@@ -84,7 +88,7 @@ in
       extendPart = extendModule realRequires;
     in
     {
-      config = lib.mkMerge [
+      config = sncsLib.mkMerge [
         commonPart
         specialPart
         {
