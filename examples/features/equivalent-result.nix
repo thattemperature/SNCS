@@ -41,7 +41,7 @@ in
     { config, lib, ... }:
     let
       # Filter out other config to control the data flow
-      realRequires = lib.getAttrs requiresFullNames config."${interfaceOptions}"."${interfaceInputs}";
+      realRequires = lib.getAttrs requiresFullNames config."${interfaceOptions}"."${interfaceOutputs}";
       commonPart = commonModule realRequires;
       specialPart = nixosModule realRequires;
       # Should not touch the interfaces here
@@ -55,7 +55,7 @@ in
         commonPart
         specialPart
         {
-          "${interfaceOptions}"."${interfaceOutputs}" = extendPart;
+          "${interfaceOptions}"."${interfaceInputs}" = extendPart;
         }
         {
           assertions = [
@@ -76,7 +76,7 @@ in
   flake."${homeManagerModules}"."${fullName}" =
     { config, lib, ... }:
     let
-      realRequires = lib.getAttrs requiresFullNames config."${interfaceOptions}"."${interfaceInputs}";
+      realRequires = lib.getAttrs requiresFullNames config."${interfaceOptions}"."${interfaceOutputs}";
       commonPart = commonModule realRequires;
       specialPart = homeManagerModule realRequires;
       commonAssertion = !(commonPart ? "${interfaceOptions}");
@@ -88,7 +88,7 @@ in
         commonPart
         specialPart
         {
-          "${interfaceOptions}"."${interfaceOutputs}" = extendPart;
+          "${interfaceOptions}"."${interfaceInputs}" = extendPart;
         }
         {
           assertions = [
