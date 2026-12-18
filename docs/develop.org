@@ -1,50 +1,250 @@
-#+TITLE: Development Document
+#+TITLE: SNCS development document
 
 * Overview
 
-Simple NixOS Configuration System (SNCS)
+The Simple Nix Configuration System (SNCS) uses flake-parts to compose
+NixOS and Home Manager configurations.
+A host selects features. Features exchange data through typed interfaces.
+A bridge embeds a Home Manager host in NixOS and forwards selected
+interface outputs to it.
 
-Key points:
-- based on flake-parts
-- recommend to divide configurations into multiple flakes
-- provide a library of functions
-- helper functions to define NixOS and home manager modules
-- control the data flow between modules
-- write the dependencies between modules explicitly
-- auto generate assertions to ensure the rules
-- sufficient test cases to the library
+For example, Syncthing needs the path to its key. A private feature can
+configure agenix and contribute the runtime path to =syncthing-secrets=.
+The public Syncthing feature reads that interface. Replacing agenix with
+sops-nix changes the provider, not the consumer.
 
-* Design
+This document describes the intended v1 design. The library is under
+development. The files in =examples/= illustrate the original API and
+predate the native permission declarations below.
 
-There are four core elements: hosts, interfaces, features, and bridges
+* Hosts and evaluation
 
-** Hosts
+A host has one module type: =nixos= or =homeManager=. It generates a
+configuration of that type. A project can split reusable features,
+interface definitions and private configuration across several flakes.
 
-Generate a full configuration with enabled features specified
+1. Collect metadata from the selected flakes. Keep separate catalogs for
+   features and interfaces, keyed by name. A feature and an interface may
+   share a name. Reject two different definitions of the same kind with
+   the same name and report both sources.
+2. Resolve the features explicitly enabled by the host. Report a missing
+   feature with the host's name. A requirement never enables another
+   feature or chooses a provider.
+3. Resolve each selected feature's =requires= and =extends= against the
+   interface catalog. Report unknown names in either list. Only the union
+   of =requires= activates interfaces on this host.
+4. Import the selected feature modules and the active interface modules
+   for this target. Choose the forwarding variant for interfaces supplied
+   by a bridge.
 
-- typed: NixOS hosts generate NixOS configurations and home manager
-  hosts generate home manager configurations
+Keep import selection independent of the final configuration. The outer
+layer works with declarations only. The native module system evaluates
+values, merges definitions, checks types and applies priorities. SNCS
+does not run a separate computation phase or require a dependency DAG.
+Two features may depend on each other's independent fields. Nix reports
+infinite recursion if evaluating a value actually requires itself.
 
-** Interfaces
+* Interfaces
 
-Define some options for the data exchange between features
+=mkInterface= defines a name, typed inputs and typed outputs. The same
+contract applies on both targets.
 
-- inputs option: features can write data to it but cannot read
-- outputs option: features can read data from it but the value only
-  depends on the inputs
-- keep same in different module type
+- Features write inputs through =extendModule=. They cannot read inputs.
+- Each local output has a type and a function of this interface's inputs
+  alone. Generate one read-only definition per output. Features read
+  outputs through =requires= and cannot redefine them.
+- Inputs have no implicit defaults. An unused input may remain undefined.
+  If an output needs that input, a selected feature must supply it.
+  Multiple contributions follow the input type's native merge rules.
 
-** Features
+For example, =personal-information= can expose =primary-name= directly
+and derive =belongings-names= from =primary-name= and =belongings=.
+If consumers read only =primary-name=, providers can leave =belongings=
+undefined. Do not force every input to check completeness.
 
-Minimal units contain the real configuration snippets
+* Features
 
-- requires: list of interfaces can be read (must exist)
-- extends: list of interfaces can be written (could be absent)
-  (requires and extends should not overlap)
-- could define NixOS and home manager modules in one place
+=mkFeature= groups the configuration for one concern in one place. The
+five declarations below are independent of the target. Omitting any of
+these declarations grants no permission in that category.
 
-** Bridges
+- =requires= :: A function selecting interfaces whose outputs the feature
+  may read. Selecting them activates them on the host.
+- =extends= :: A function selecting interfaces whose inputs the feature
+  may contribute to. It must be disjoint from =requires=.
+- =specialRequires= :: A list of evaluator arguments. The supported names
+  are =pkgs= and =lib=, taken from the current target's module evaluation.
+- =nativeRequires= :: A list of top-level native option namespaces the
+  feature may read from the target's merged configuration.
+- =nativeWrites= :: A list of top-level native option namespaces the
+  feature may configure. The default allowlist is empty.
 
-Convert a host to a feature with different module type
+** One argument for all reads
 
-- modules type hierarchy: only home manger host to NixOS feature
+Every callback receives a single attribute set named =requires=. Build
+it from the selected interface outputs, special arguments and native
+reads. Reject collisions between these sources before combining them.
+For example, a feature cannot receive both a native namespace and an
+interface under the key =age=. Never pass the full =config=, =options=,
+=osConfig=, =nixosConfig= or an unrestricted set of module arguments.
+
+In v1, every entry in =nativeRequires= must also appear in that feature's
+=nativeWrites=. The reverse does not hold. Writing =services= does not
+make =requires.services= available. Check declarations against the chosen
+target's option tree. If a requested namespace is absent, fail with the
+feature, target and namespace. Do not add target-specific permission keys.
+
+** Configuration and contributions
+
+- =commonModule= returns a configuration fragment shared by both targets.
+- =nixosModule= and =homeManagerModule= return target-specific fragments.
+  Merge the common fragment with the one for the current target.
+- =extendModule= returns contributions keyed by interface name. Use one
+  callback for both targets. Only SNCS places these definitions under
+  the interface input namespace.
+
+Configuration fragments contain option definitions. Native module imports
+and option declarations belong to the host or generated modules.
+
+** Example: publishing a runtime path
+
+The following design example covers just the key. The host imports the
+agenix module and supplies the encrypted file and activation policy.
+
+#+begin_src nix
+{ mkFeature, encryptedKey }:
+mkFeature {
+  name = "agenix-syncthing";
+  nativeRequires = [ "age" ];
+  nativeWrites = [ "age" ];
+  extends = interfaces: [ interfaces.syncthing-secrets ];
+
+  nixosModule = requires: {
+    age.secrets.syncthing-key.file = encryptedKey;
+  };
+
+  extendModule = requires: {
+    syncthing-secrets.key = requires.age.secrets.syncthing-key.path;
+  };
+}
+#+end_src
+
+The generated module supplies =config.age= as =requires.age=. Reading
+=.path= follows the final agenix configuration, including a custom
+installation path. Only the runtime path crosses the interface. The
+provider needs neither =syncthing-private= nor access to the plaintext.
+
+The consumer can use the same key on either target:
+
+#+begin_src nix
+{ mkFeature }:
+mkFeature {
+  name = "syncthing";
+  requires = interfaces: [ interfaces.syncthing-secrets ];
+  nativeWrites = [ "services" ];
+
+  commonModule = requires: {
+    services.syncthing.key = requires.syncthing-secrets.key;
+  };
+}
+#+end_src
+
+The full Syncthing example also reads peer and folder settings from
+=syncthing-private= and the GUI username from =personal-information=.
+Secret management and file permissions are downstream configuration.
+SNCS has no built-in knowledge of either secret backend.
+
+* Bridges
+
+A bridge turns a Home Manager host into a NixOS feature. It embeds the
+home under =home-manager.users.<user>=. Data flows in the other direction:
+the NixOS host may forward selected interface outputs to that user.
+There is no automatic inheritance.
+
+For example, a bridge can forward =syncthing-secrets= while the home
+supplies its own =personal-information=. The bridge requires the forwarded
+interfaces on NixOS. The Home Manager consumer still declares its own
+=requires=, just as it would in a standalone home.
+
+Generate a forwarding module from the interface definition. For each
+forwarded interface, import it *instead of* the ordinary Home Manager
+interface module. It declares the same typed, read-only outputs and
+gets their values from =osConfig= internally. It declares no local inputs
+and does not repeat the transformation. Reject local contributions to a
+forwarded interface. Report the feature, interface and destination user.
+
+* Enforcement in generated modules
+
+** Native permissions
+
+Check each feature separately. Permissions never carry over to another
+feature. A mandatory blocklist takes precedence even if the feature
+explicitly requests a namespace and never uses it.
+
+- Reserve the SNCS interface namespace and =_module= on both targets.
+- On NixOS, reserve =home-manager= for bridge and host integration. This
+  includes =users=, =sharedModules= and =extraSpecialArgs= under that root.
+  Keep =specialisation= and =image= at host level because they can embed
+  other NixOS configurations.
+- Apply the checks to both the common and target-specific fragments.
+  Reject any root outside =nativeWrites=. An ordinary feature cannot
+  grant itself a blocked root by adding it to its allowlist.
+
+** Wrapped definitions and inactive interfaces
+
+Use =lib.modules.mapDefinitionValue= to apply structural checks to the
+bodies of wrapped definitions. A shallow key check misses writes inside
+=lib.mkMerge=. Preserve supported wrappers and reject unknown wrappers
+at the fragment boundary. Check the shape even under =lib.mkIf false=
+without forcing the condition or the option values.
+
+For each contribution body, check the destination names before filtering:
+
+1. Reject destinations absent from the feature's =extends= declaration.
+2. Reject writes to forwarded interfaces on the receiving host.
+3. Keep only active local interfaces. Drop inactive destinations without
+   forcing their values. If none remain, emit no input namespace.
+
+Use the active names from metadata to filter keys, for example with
+=builtins.intersectAttrs=. Wrapping an unknown option in =lib.mkIf false=
+can still cause an unmatched-option error. A known but inactive interface
+must leave no definition in the target module system.
+
+** Scope of the checks
+
+Use interfaces for communication between features. Native reads exist to
+integrate with the target module system. A matching write declaration
+limits what a feature can request, but it does not prove ownership:
+=requires.age= can contain definitions from several modules.
+
+SNCS checks the arguments it supplies and the fragments it accepts.
+It cannot isolate arbitrary Nix code. Host imports, aliases and options
+that evaluate nested modules can introduce indirect access. Treat these
+as trusted infrastructure. Use source locations for diagnostics, not as
+proof of who wrote a value.
+
+* Implementation and tests
+
+Publish generated modules through =flake.modules.<class>.<name>=. Keep
+metadata separate from deferred modules. Distinguish generated feature,
+interface and forwarding module names so that equal names across kinds
+do not collide. Keep feature selectors and finer option-path permissions
+out of v1.
+
+Use small module evaluations to test the rules. Force the particular
+value under test, including nonempty collections. Cover at least:
+
+- Missing features, unknown interfaces, duplicates across flakes and a
+  feature sharing a name with an interface.
+- Overlapping =requires= and =extends=, undeclared destinations, and an
+  inactive contribution whose value throws if evaluated.
+- An unused missing input, a demanded missing input, wrong input and
+  output types, and an attempted =mkForce= override of a read-only output.
+- A missing special argument, a name collision in =requires=, a native
+  read without matching write permission and an unavailable namespace.
+- Legal wrapped fragments and prohibited writes under nested =mkMerge=,
+  =mkIf= and =mkForce= in both common and target-specific callbacks.
+- A cycle in declarations whose demanded values do not recurse.
+- Syncthing on NixOS, in a standalone home and in an embedded home. Check
+  that forwarding preserves types, rejects local contributions and does
+  not enable the system service or forward outputs to a second user.
