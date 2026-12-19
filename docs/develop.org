@@ -13,9 +13,42 @@ configure agenix and contribute the runtime path to =syncthing-secrets=.
 The public Syncthing feature reads that interface. Replacing agenix with
 sops-nix changes the provider, not the consumer.
 
-This document describes the intended v1 design. The library is under
-development. The files in =examples/= illustrate the original API and
-predate the native permission declarations below.
+This document and the =source-*.nix= examples describe the intended v1
+API. The library does not implement it yet. The =equivalent-result.nix=
+files are earlier sketches of generated modules.
+
+* Authoring library
+
+Use =inputs.sncs.lib= to define features, interfaces, hosts and bridges.
+It combines the Nixpkgs library with the SNCS constructors. For example,
+an interface can use =lib.mkInterface=, =lib.types= and =lib.mapAttrs=
+from the same binding without requesting =lib= from flake-parts.
+
+#+begin_src nix
+{ inputs, ... }:
+let
+  inherit (inputs.sncs) lib;
+in
+lib.mkInterface {
+  name = "greeting";
+  inputs.name.type = lib.types.str;
+  outputs.message = {
+    type = lib.types.str;
+    value = data: "Hello, ${data.name}!";
+  };
+}
+#+end_src
+
+The default library uses SNCS's Nixpkgs input. Keep
+=inputs.sncs.mkLib { lib = inputs.nixpkgs.lib; }= available for flakes
+that want to supply their own revision. Reuse the supplied library
+without copying its source. Both exports must support attributes such as
+=types= alongside functions.
+
+The target evaluator supplies a different binding, =requires.lib=, to
+features that request it through =specialRequires=. For example, the
+Home Manager library includes =lib.hm=. Using the authoring library
+does not request any target arguments.
 
 * Hosts and evaluation
 
@@ -24,18 +57,24 @@ configuration of that type. A project can split reusable features,
 interface definitions and private configuration across several flakes.
 
 1. Collect metadata from the selected flakes. Keep separate catalogs for
-   features and interfaces, keyed by name. A feature and an interface may
-   share a name. Reject two different definitions of the same kind with
-   the same name and report both sources.
+   features, interfaces and registered native modules. A feature and an
+   interface may share a name. Reject duplicate names within each catalog
+   and report both sources. For native modules, check names per target.
 2. Resolve the features explicitly enabled by the host. Report a missing
    feature with the host's name. A requirement never enables another
    feature or chooses a provider.
-3. Resolve each selected feature's =requires= and =extends= against the
-   interface catalog. Report unknown names in either list. Only the union
+3. Resolve each selected feature's =requires= against the interface
+   catalog. Unknown required interfaces are errors. Treat =extends= as
+   a list of possible contribution destinations: its names may be
+   absent from the catalog and are silently ignored. Only the union
    of =requires= activates interfaces on this host.
-4. Import the selected feature modules and the active interface modules
-   for this target. Choose the forwarding variant for interfaces supplied
-   by a bridge.
+4. Resolve =nativeImports= for the selected features by name and target.
+   Import each requested native module once, alongside the selected
+   features and active interfaces. Use the forwarding variant for
+   interfaces supplied by a bridge.
+5. Check native permissions against the resulting option declarations.
+   The option tree can depend on the selected imports, so never use it
+   to decide which modules to import.
 
 Keep import selection independent of the final configuration. The outer
 layer works with declarations only. The native module system evaluates
@@ -64,26 +103,29 @@ undefined. Do not force every input to check completeness.
 
 * Features
 
-=mkFeature= groups the configuration for one concern in one place. The
-five declarations below are independent of the target. Omitting any of
-these declarations grants no permission in that category.
+=mkFeature= groups the configuration for one concern in one place. All
+six declarations are lists of nonempty strings, with type
+=lib.types.listOf lib.types.nonEmptyStr= and default =[ ]=. They apply
+to both targets. Check names separately from their types: a misspelled
+interface name is still a valid string.
 
-- =requires= :: A function selecting interfaces whose outputs the feature
-  may read. Selecting them activates them on the host.
-- =extends= :: A function selecting interfaces whose inputs the feature
-  may contribute to. It must be disjoint from =requires=.
-- =specialRequires= :: A list of evaluator arguments. The supported names
-  are =pkgs= and =lib=, taken from the current target's module evaluation.
-- =nativeRequires= :: A list of top-level native option namespaces the
-  feature may read from the target's merged configuration.
-- =nativeWrites= :: A list of top-level native option namespaces the
-  feature may configure. The default allowlist is empty.
+- =requires= :: Interfaces to activate and read outputs from.
+- =extends= :: Interfaces to contribute inputs to. This list must be
+  disjoint from =requires= and does not activate an interface.
+- =specialRequires= :: Arguments from the target evaluator. The supported
+  names are =pkgs= and =lib=.
+- =nativeImports= :: Registered native modules to import for this target.
+  Importing a module grants no read or write permission to the feature.
+- =nativeRequires= :: Top-level native option namespaces to read from
+  the target's merged configuration.
+- =nativeWrites= :: Top-level native option namespaces to configure.
 
 ** One argument for all reads
 
-Every callback receives a single attribute set named =requires=. Build
-it from the selected interface outputs, special arguments and native
-reads. Reject collisions between these sources before combining them.
+The =requires= declaration is a list of names. The =requires= argument
+to each callback is an attribute set. Build it from the selected interface
+outputs, special arguments and native reads. Reject collisions between
+these sources before combining them.
 For example, a feature cannot receive both a native namespace and an
 interface under the key =age=. Never pass the full =config=, =options=,
 =osConfig=, =nixosConfig= or an unrestricted set of module arguments.
@@ -103,24 +145,58 @@ feature, target and namespace. Do not add target-specific permission keys.
   callback for both targets. Only SNCS places these definitions under
   the interface input namespace.
 
-Configuration fragments contain option definitions. Native module imports
-and option declarations belong to the host or generated modules.
+Configuration fragments contain option definitions. Keep =imports= and
+option declarations out of callbacks. A feature requests native modules
+by name so that the host can resolve them before evaluating any callback.
+
+* Native module registration
+
+The flake providing =agenix-syncthing= declares agenix as a flake input
+and registers its modules alongside the feature. The top-level flake
+selects that provider flake as a source and enables the feature. It needs
+neither a direct agenix input nor a second registration.
+
+#+begin_src nix
+{ inputs, ... }:
+inputs.sncs.lib.mkNativeModule {
+  name = "agenix";
+  nixosModule = inputs.agenix.nixosModules.default;
+  homeManagerModule = inputs.agenix.homeManagerModules.default;
+}
+#+end_src
+
+=mkNativeModule= registers at least one target module under a name.
+Publish the supplied modules under reserved names such as
+=flake.modules.nixos.sncs-native-agenix=. Keep registration metadata
+so that conflicting registrations can be diagnosed before flake-parts
+merges definitions. Only registered names are valid in =nativeImports=.
+An ordinary flake export or a generated feature module is not eligible.
+
+Registration alone imports nothing into a host. If two enabled features
+request =agenix=, resolve the name once for that target. If it is missing,
+report the requesting feature, module name and target. The provider flake
+and the native modules it registers are trusted: native modules receive
+the usual evaluator arguments and can declare options and imports.
 
 ** Example: publishing a runtime path
 
-The following design example covers just the key. The host imports the
-agenix module and supplies the encrypted file and activation policy.
+The provider requests the module by its registered name, =agenix=, and
+reads and writes the option namespace it defines, =age=. This excerpt
+covers just the key for the default NixOS Syncthing service account.
 
 #+begin_src nix
-{ mkFeature, encryptedKey }:
-mkFeature {
+{ encryptedKey }:
+{ inputs, ... }:
+inputs.sncs.lib.mkFeature {
   name = "agenix-syncthing";
+  extends = [ "syncthing-secrets" ];
+  nativeImports = [ "agenix" ];
   nativeRequires = [ "age" ];
   nativeWrites = [ "age" ];
-  extends = interfaces: [ interfaces.syncthing-secrets ];
 
-  nixosModule = requires: {
+  nixosModule = _: {
     age.secrets.syncthing-key.file = encryptedKey;
+    age.secrets.syncthing-key.owner = "syncthing";
   };
 
   extendModule = requires: {
@@ -137,10 +213,10 @@ provider needs neither =syncthing-private= nor access to the plaintext.
 The consumer can use the same key on either target:
 
 #+begin_src nix
-{ mkFeature }:
-mkFeature {
+{ inputs, ... }:
+inputs.sncs.lib.mkFeature {
   name = "syncthing";
-  requires = interfaces: [ interfaces.syncthing-secrets ];
+  requires = [ "syncthing-secrets" ];
   nativeWrites = [ "services" ];
 
   commonModule = requires: {
@@ -149,10 +225,19 @@ mkFeature {
 }
 #+end_src
 
-The full Syncthing example also reads peer and folder settings from
+The [[file:../examples/features/source-syncthing.nix][full consumer]] also reads peer and folder settings from
 =syncthing-private= and the GUI username from =personal-information=.
-Secret management and file permissions are downstream configuration.
-SNCS has no built-in knowledge of either secret backend.
+The [[file:../examples/features/source-agenix-syncthing.nix][full provider]] takes an =encryptedFiles= set with =key=, =cert= and
+=gui-password= paths. Pass these when importing the feature source into
+the provider flake, alongside the [[file:../examples/native-modules/source-agenix.nix][agenix registration]]. The host still
+chooses the decryption identities and activation policy.
+
+For a standalone Home Manager provider, pass =homeSecretsDir= as a
+concrete runtime directory for the user, for example
+=/run/user/1000/agenix= on Linux for UID 1000. The default in agenix's
+Home Manager module contains a shell expression. The secrets interface
+requires absolute filenames at evaluation time. A host setting for
+=age.secretsDir= takes precedence over the feature's default.
 
 * Bridges
 
@@ -164,7 +249,9 @@ There is no automatic inheritance.
 For example, a bridge can forward =syncthing-secrets= while the home
 supplies its own =personal-information=. The bridge requires the forwarded
 interfaces on NixOS. The Home Manager consumer still declares its own
-=requires=, just as it would in a standalone home.
+=requires=, just as it would in a standalone home. When NixOS provides
+the paths, set the provider's =owner= to the receiving user. The home
+does not need to import agenix or run a second provider.
 
 Generate a forwarding module from the interface definition. For each
 forwarded interface, import it *instead of* the ordinary Home Manager
@@ -198,12 +285,13 @@ bodies of wrapped definitions. A shallow key check misses writes inside
 at the fragment boundary. Check the shape even under =lib.mkIf false=
 without forcing the condition or the option values.
 
-For each contribution body, check the destination names before filtering:
+For each contribution body, check the destination names against the
+feature's =extends= declaration:
 
 1. Reject destinations absent from the feature's =extends= declaration.
-2. Reject writes to forwarded interfaces on the receiving host.
-3. Keep only active local interfaces. Drop inactive destinations without
-   forcing their values. If none remain, emit no input namespace.
+2. Discard destinations whose interfaces are not active on this host.
+3. Reject writes to forwarded interfaces on the receiving host.
+4. Keep only active local interfaces, without forcing discarded values.
 
 Use the active names from metadata to filter keys, for example with
 =builtins.intersectAttrs=. Wrapping an unknown option in =lib.mkIf false=
@@ -225,15 +313,20 @@ proof of who wrote a value.
 
 * Implementation and tests
 
-Publish generated modules through =flake.modules.<class>.<name>=. Keep
-metadata separate from deferred modules. Distinguish generated feature,
-interface and forwarding module names so that equal names across kinds
-do not collide. Keep feature selectors and finer option-path permissions
-out of v1.
+Use =flake.modules.<class>.<name>= for deferred modules. Give features,
+interfaces, forwarding modules and native registrations distinct internal
+names. Keep feature selectors and finer option-path permissions out of v1.
 
 Use small module evaluations to test the rules. Force the particular
 value under test, including nonempty collections. Cover at least:
 
+- All six declarations defaulting to empty lists. Reject empty names,
+  functions and raw module values in place of names.
+- Registration without activation, repeated requests, duplicate
+  registrations and a missing module for the selected target. Check
+  that importing a module alone grants no native permissions.
+- Interface definitions using only =inputs.sncs.lib= and a feature
+  requesting the target library through =specialRequires=.
 - Missing features, unknown interfaces, duplicates across flakes and a
   feature sharing a name with an interface.
 - Overlapping =requires= and =extends=, undeclared destinations, and an
