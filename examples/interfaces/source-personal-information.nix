@@ -6,34 +6,33 @@ inputs.sncs.lib.mkInterface {
 
   inputs =
     let
-      lib = inputs.sncs.lib;
+      inherit (inputs.sncs) lib;
     in
-    with lib.types;
     {
-      primary-name.type = str;
-      belongings.type = attrsOf str;
+      primary-name.type = lib.types.str;
+      belongings.type = lib.types.attrsOf lib.types.str;
     };
 
   outputs =
     let
-      lib = inputs.sncs.lib;
+      inherit (inputs.sncs) lib;
     in
-    with lib.types;
     {
       primary-name = {
-        type = str;
-        value = inputs: inputs.primary-name;
+        type = lib.types.str;
+        value = data: data.primary-name;
       };
+
+      # Keep stable keys: work = "laptop" becomes work = "Alice's laptop".
       belongings-names = {
-        type = attrsOf str;
+        type = lib.types.attrsOf lib.types.str;
         value =
-          inputs:
-          lib.mapAttrs (
-            belonging:
-            "${inputs.primary-name}'${
-              lib.optionalString (!lib.hasSuffix "s" inputs.primary-name) "s"
-            } ${belonging}"
-          ) inputs.belongings;
+          data:
+          let
+            name = data.primary-name;
+            suffix = if lib.hasSuffix "s" name then "'" else "'s";
+          in
+          lib.mapAttrs (_: label: "${name}${suffix} ${label}") data.belongings;
       };
     };
 }

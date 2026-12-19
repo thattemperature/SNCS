@@ -4,12 +4,12 @@ inputs.sncs.lib.mkFeature {
 
   name = "syncthing";
 
-  requires =
-    interfaces: with interfaces; [
-      personal-information
-      syncthing-private
-      syncthing-secrets
-    ];
+  requires = [
+    "personal-information"
+    "syncthing-private"
+    "syncthing-secrets"
+  ];
+  nativeWrites = [ "services" ];
 
   commonModule = requires: {
     services.syncthing = {
@@ -18,13 +18,11 @@ inputs.sncs.lib.mkFeature {
       cert = requires.syncthing-secrets.cert;
       settings = {
         devices = requires.syncthing-private.devices;
-        folders = {
-          "default" = {
-            label = "Default Folder";
-            id = "default";
-            path = "~/Sync/Default";
-            devices = requires.syncthing-private.default-folder-devices;
-          };
+        folders.default = {
+          label = "Default Folder";
+          id = "default";
+          path = "~/Sync/Default";
+          devices = requires.syncthing-private.default-folder-devices;
         };
       };
     };

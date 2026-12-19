@@ -4,12 +4,10 @@ inputs.sncs.lib.mkFeature {
 
   name = "thattemperature-personal";
 
-  extends =
-    interfaces: with interfaces; [
-      personal-information
-    ];
+  extends = [ "personal-information" ];
 
-  extendModule = requires: {
+  # Syncthing only reads primary-name, so belongings can stay undefined.
+  extendModule = _: {
     personal-information.primary-name = "thattemperature";
   };
 
