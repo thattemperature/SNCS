@@ -2,7 +2,7 @@
 # Provide key.age, cert.age and gui-password.age alongside this module.
 # These encrypted files are not included in the example.
 # On NixOS, set age.secrets.<name>.owner for the Syncthing account or receiving user.
-# In standalone Home Manager, set age.secretsDir to an absolute runtime directory.
+# The bridge example runs this provider on NixOS and forwards its paths.
 
 { inputs, ... }:
 
