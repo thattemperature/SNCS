@@ -17,6 +17,10 @@ This document and the =source-*.nix= examples describe the intended v1
 API. The library does not implement it yet. The =equivalent-result.nix=
 files are earlier sketches of generated modules.
 
+Each source example is a flake-parts module. Add its path directly to
+the appropriate flake's =imports= list; do not call it with an extra set
+of parameters. Supply any required local files alongside the example.
+
 * Authoring library
 
 Use =inputs.sncs.lib= to define features, interfaces, hosts and bridges.
@@ -182,10 +186,9 @@ the usual evaluator arguments and can declare options and imports.
 
 The provider requests the module by its registered name, =agenix=, and
 reads and writes the option namespace it defines, =age=. This excerpt
-covers just the key for the default NixOS Syncthing service account.
+covers just the key. Its encrypted source file sits beside the module.
 
 #+begin_src nix
-{ encryptedKey }:
 { inputs, ... }:
 inputs.sncs.lib.mkFeature {
   name = "agenix-syncthing";
@@ -194,9 +197,8 @@ inputs.sncs.lib.mkFeature {
   nativeRequires = [ "age" ];
   nativeWrites = [ "age" ];
 
-  nixosModule = _: {
-    age.secrets.syncthing-key.file = encryptedKey;
-    age.secrets.syncthing-key.owner = "syncthing";
+  commonModule = _: {
+    age.secrets.syncthing-key.file = ./key.age;
   };
 
   extendModule = requires: {
@@ -227,17 +229,28 @@ inputs.sncs.lib.mkFeature {
 
 The [[file:../examples/features/source-syncthing.nix][full consumer]] also reads peer and folder settings from
 =syncthing-private= and the GUI username from =personal-information=.
-The [[file:../examples/features/source-agenix-syncthing.nix][full provider]] takes an =encryptedFiles= set with =key=, =cert= and
-=gui-password= paths. Pass these when importing the feature source into
-the provider flake, alongside the [[file:../examples/native-modules/source-agenix.nix][agenix registration]]. The host still
-chooses the decryption identities and activation policy.
+The [[file:../examples/features/source-syncthing-private.nix][peer example]] expects =laptopId= and =phoneId= next to its source
+file. Each file is a Nix expression that returns a device ID string.
 
-For a standalone Home Manager provider, pass =homeSecretsDir= as a
-concrete runtime directory for the user, for example
-=/run/user/1000/agenix= on Linux for UID 1000. The default in agenix's
-Home Manager module contains a shell expression. The secrets interface
-requires absolute filenames at evaluation time. A host setting for
-=age.secretsDir= takes precedence over the feature's default.
+Import the [[file:../examples/features/source-agenix-syncthing.nix][agenix provider]] and the
+[[file:../examples/native-modules/source-agenix.nix][agenix registration]] in the provider flake. Put the encrypted
+=key.age=, =cert.age= and =gui-password.age= files next to the provider
+module. Both Syncthing targets expect the decrypted GUI password file to
+contain a plaintext password. The peer IDs and encrypted files are not
+included in this repository; make them available in your own flake's
+source. In a Git-backed flake, untracked files are not included.
+
+The host configures decryption identities and activation. On NixOS,
+set =age.secrets.<name>.owner= for =syncthing-key=, =syncthing-cert=
+and =syncthing-gui-password= to the account running Syncthing (by
+default, =syncthing=). Agenix defaults to root-owned files, which the
+service account cannot read with the default permissions.
+
+For standalone Home Manager, set =age.secretsDir= in the native home
+configuration to a concrete runtime directory for that user, such as
+=/run/user/1000/agenix= on Linux for UID 1000. The agenix Home Manager
+default contains a shell expression, while the secrets interface
+requires absolute filenames at evaluation time.
 
 * Bridges
 
@@ -250,8 +263,9 @@ For example, a bridge can forward =syncthing-secrets= while the home
 supplies its own =personal-information=. The bridge requires the forwarded
 interfaces on NixOS. The Home Manager consumer still declares its own
 =requires=, just as it would in a standalone home. When NixOS provides
-the paths, set the provider's =owner= to the receiving user. The home
-does not need to import agenix or run a second provider.
+the paths, set the NixOS =age.secrets.<name>.owner= entries to the
+receiving user. The home does not need to import agenix or run a second
+provider.
 
 Generate a forwarding module from the interface definition. For each
 forwarded interface, import it *instead of* the ordinary Home Manager

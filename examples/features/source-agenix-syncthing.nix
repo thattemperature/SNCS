@@ -1,6 +1,8 @@
 # Register agenix in this flake (see ../native-modules/source-agenix.nix).
-# When NixOS forwards the paths to a home, set owner to the receiving user.
-# For standalone Home Manager, supply e.g. /run/user/1000/agenix for UID 1000.
+# Provide key.age, cert.age and gui-password.age alongside this module.
+# These encrypted files are not included in the example.
+# On NixOS, set age.secrets.<name>.owner for the Syncthing account or receiving user.
+# In standalone Home Manager, set age.secretsDir to an absolute runtime directory.
 
 { inputs, ... }:
 

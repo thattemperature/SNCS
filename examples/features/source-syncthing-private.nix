@@ -1,3 +1,6 @@
+# Provide laptopId and phoneId alongside this module; they are not included.
+# Each file is a Nix expression containing a quoted Syncthing device ID.
+
 { inputs, ... }:
 
 inputs.sncs.lib.mkFeature {
