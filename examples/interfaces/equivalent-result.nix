@@ -1,51 +1,58 @@
-# Attributes from source
+# Design sketch of mkInterface's result, not a public source module.
+# Both module variants use the same output declaration and option helper.
+
 {
-  name, # :str
-  inputs-src, # attrsOf optionType
-  outputs, # attrsOf (submodule {...})
+  lib,
+  var,
+  helpers,
 }:
 
-# Output flake-parts file
-{ inputs, ... }:
+interface:
 
 let
 
-  sncsLib = inputs.sncs.lib;
-  sncsVar = inputs.sncs.variables;
+  inputPath = var.interfaceInputsPath ++ [ interface.name ];
+  outputPath = var.interfaceOutputsPath ++ [ interface.name ];
 
-  metadataModules = sncsVar.InterfaceMetadataModuleName;
-  nixosModules = sncsVar.nixosModuleName;
-  homeManagerModules = sncsVar.homeManagerModuleName;
-  interfaceOptions = sncsVar.interfaceOptionsName;
-  interfaceInputs = sncsVar.interfaceInputOptionsName;
-  interfaceOutputs = sncsVar.interfaceOutputOptionsName;
-
-  fullName = sncsLib.mkInterfaceName name;
-  outputsTypes = sncsLib.getInterfaceOutputsTypes outputs;
-
-in
-
-{
-
-  flake."${metadataModules}".name = {
-    name = fullName;
-    inputs = inputs-src;
-    outputs = outputsTypes;
-  };
-
-  flake."${nixosModules}"."${fullName}" =
+  mkLocalInterfaceModule =
     { config, ... }:
     let
-      realInputs = config."${interfaceOptions}"."${interfaceInputs}"."${fullName}";
+      inputs = lib.attrByPath inputPath { } config;
+      valueFor = name: interface.outputs.${name}.value inputs;
     in
     {
-      options."${interfaceOptions}" = {
-        "${interfaceInputs}"."${fullName}" = sncsLib.mkInputsOptions inputs-src;
-        "${interfaceOutputs}"."${fullName}" = sncsLib.mkOutputsOptions outputs realInputs;
-      };
-      config.assertions = [
-        # The output should not be modified elsewhere
-        # Could check by the priority
-      ];
+      options = lib.recursiveUpdate (lib.setAttrByPath inputPath (helpers.mkInterfaceInputOptions interface.inputs)) (
+        lib.setAttrByPath outputPath (helpers.mkInterfaceOutputOptions interface.outputs valueFor)
+      );
     };
-}
+
+  mkForwardingInterfaceModule =
+    { osConfig, ... }:
+    let
+      valueFor = name: lib.getAttrFromPath (outputPath ++ [ name ]) osConfig;
+    in
+    {
+      options = lib.setAttrByPath outputPath (
+        helpers.mkInterfaceOutputOptions interface.outputs valueFor
+      );
+    };
+
+  localExports = map (class: {
+    inherit class;
+    kind = "interface";
+    inherit (interface) name;
+    module = mkLocalInterfaceModule;
+  }) var.classes;
+
+  forwardingExport = {
+    class = "homeManager";
+    kind = "forwarding";
+    inherit (interface) name;
+    module = mkForwardingInterfaceModule;
+  };
+in
+helpers.emitRegistration {
+  kind = "interface";
+  inherit (interface) name;
+  declaration = interface;
+} (localExports ++ [ forwardingExport ])
