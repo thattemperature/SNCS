@@ -17,8 +17,9 @@ the consumer.
 
 This document and the =source-*.nix= examples describe the intended v1
 API. The library does not implement it yet. The
-=equivalent-result.nix= files are earlier sketches of generated
-modules.
+=equivalent-result.nix= files illustrate the generated modules. See
+[[file:architecture.org][implementation structure]] and [[file:helpers.org][helper contracts]] for the proposed
+internals.
 
 Each source example is a flake-parts module. Add its path directly to
 the appropriate flake's =imports= list; do not call it with an extra

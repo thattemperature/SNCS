@@ -1,0 +1,123 @@
+#+TITLE: SNCS implementation structure
+
+This is an implementation design for the behavior in [[file:develop.org][develop.org]].
+
+The [[file:helpers.org][helper contracts]] and the equivalent-result sketches describe
+proposed internals, not a second public API.
+
+* Source layout
+
+#+begin_example
+  src/
+    default.nix        # Wire the SNCS flake's own exports
+    compose.nix        # Export as flakeModules.default for consumers
+    options/           # Bootstrap, registration, and publication options
+    var/               # Internal attribute paths, prefixes, and constants
+    lib/
+      default.nix      # Assemble the library
+      constructors/   # Turn public declarations into registrations
+      composition/    # Resolve catalogs and imports for a host
+      generation/     # Generate modules that run in the target evaluator
+  tests/               # Unit contracts and small evaluator fixtures
+#+end_example
+
+- =options/= owns option declarations: types, defaults and
+  descriptions. Separate the SNCS flake's own export options from the
+  options the consumer imports. Treat the mixed =lib= export as one
+  library value, not as a collection of functions to merge
+  independently. Its =types= attribute is data, not a function. The
+  same distinction applies to the result of =mkLib=.
+- =var/= holds the shared data used by option declarations, readers
+  and writers: registration option paths, target context and interface
+  paths, name prefixes, supported classes and reserved native roots.
+  Use lists of path segments, especially for names containing dots.
+  Keep these internal. Standard flake output names are not user
+  settings.
+- =lib/= owns the public constructors and private helpers. Group
+  related helpers, such as the two fragment guards or the two
+  interface variants, in one file until there is a reason to split
+  them. Reuse primitives like =lib.unique= and =lib.setAttrByPath=
+  instead of adding wrappers that express no SNCS rule.
+- =compose.nix= is a thin flake-parts adapter. It imports the consumer
+  option declarations, reads merged registrations and publication
+  requests, calls private helpers, and defines flake outputs. It is
+  separate from the SNCS flake's library bootstrap. No extra public
+  composition constructor is needed.
+
+* Evaluation boundaries
+
+** Register in flake-parts
+
+Every source example calls a constructor and returns a flake-parts
+module. Keep separate registration records until duplicate checking;
+flake-parts can already have merged definitions under the same
+=flake.modules.<class>.<key>= entry. A record carries its kind,
+logical name, declaration, source label and, when applicable,
+deferred-module references. A bridge is an entry in the feature
+catalog; a host is a separate definition. Native registrations are
+indexed by class and name. Registration alone does not enable a
+feature, import a native module, or publish a host. No feature
+callback is invoked here.
+
+** Resolve imports from metadata
+
+For each requested publication, resolve the host, its selected
+features, bridges, interface requirements and native imports. Carry
+the selected features as a list; lookup can use an attribute set, but
+iterating that set would lose list order. Deduplicate feature and
+native import requests by first occurrence. Keep the validated catalog
+separate from individual host selections. The result is a module list
+with host-specific routing information captured in it. It contains no
+computed interface outputs.
+
+When a selected bridge resolves its child, assemble the home in the
+same way, with that user's forwarding context. Add the trusted Home
+Manager NixOS integration once for the parent when bridges are
+selected. The bridge supplies child modules; it does not independently
+evaluate a standalone home. Reject two distinct bridges targeting the
+same user of the same parent before evaluation. The account itself
+remains a downstream NixOS configuration concern.
+
+** Evaluate values in the target
+
+Pass the assembled list to NixOS or standalone Home Manager. For an
+embedded home, install the child modules under the selected account
+and use the parent's package set. The native targets supply their own
+=lib=, =pkgs=, =options= and =config=. Feature code sees only its
+assembled =requires= argument. SNCS feature callbacks do not receive
+=osConfig=; the framework's forwarding module reads it internally.
+
+Pass active-local and forwarded interface names to generated feature
+modules through a private, per-evaluation context. It must be
+available when evaluating feature configuration, not used to decide
+=imports=. In embedded Home Manager it is scoped to the receiving
+user. Never compute import lists from target =config= or
+=options=. Types, priorities, merging and value recursion remain Nix's
+responsibility. No separate value-evaluation phase or dependency DAG
+is required.
+
+* Two choices to confirm
+
+- *Publication options.* The flake-parts module is the agreed entry
+  point. The exact consumer option names are still open. The helper
+  design assumes a request identifying a registered host and output
+  name, with explicit =pkgs= for standalone Home Manager. Keep this
+  wiring in =compose.nix= rather than adding fields to =mkHost=.
+- *Forwarded but unread interfaces.* The parent activates every name
+  in =forward=. The proposed child behavior is to install a forwarding
+  module only if a selected child feature requires that
+  interface. Keep the full forwarding list for rejecting local
+  contributions, including to an unread interface. The helper
+  contracts make these two sets distinct so the choice stays local to
+  interface resolution.
+
+* Verification boundaries
+
+Test metadata resolution without a native evaluator: duplicates,
+unknown names, first-occurrence order and repeated bridge users. Use
+small =lib.evalModules= fixtures for permission checks, wrappers, lazy
+projections, typed inputs and read-only outputs. Use one real NixOS
+and Home Manager evaluation for embedding and one standalone
+publication with explicit =pkgs=. Build or activation tests are
+separate from those checks. The [[file:../examples/features/equivalent-result.nix][feature sketch]] and [[file:../examples/interfaces/equivalent-result.nix][interface sketch]]
+show generated modules, not working constructors.
