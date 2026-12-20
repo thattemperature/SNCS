@@ -56,9 +56,21 @@ does not request any target arguments.
 
 * Hosts and evaluation
 
-A host has one module type: =nixos= or =homeManager=. It generates a
-configuration of that type. A project can split reusable features,
-interface definitions and private configuration across several flakes.
+=mkHost= takes a =name=, a =class= (=nixos= or =homeManager=), and a
+list of =features=. A host selects features and does not accept arbitrary
+native modules or option definitions. Machine-specific settings still
+belong in named features and go through the same permission checks.
+A project can split features, interfaces and private configuration
+across several flakes.
+
+Defining a host is separate from publishing a configuration. The
+top-level flake chooses which definitions to publish as
+=nixosConfigurations= or =homeConfigurations=. A selected NixOS feature
+sets =nixpkgs.hostPlatform=, as in the
+[[file:../examples/features/source-host-laptop.nix][laptop settings example]]. For a standalone Home Manager configuration,
+the top-level flake supplies =pkgs= when it evaluates the home. A bridge
+instead uses the enclosing NixOS package set. Neither =system= nor
+=standalone= is a host field.
 
 1. Collect metadata from the selected flakes. Keep separate catalogs for
    features, interfaces and registered native modules. A feature and an
@@ -76,9 +88,10 @@ interface definitions and private configuration across several flakes.
    Import each requested native module once, alongside the selected
    features and active interfaces. Use the forwarding variant for
    interfaces supplied by a bridge.
-5. Check native permissions against the resulting option declarations.
-   The option tree can depend on the selected imports, so never use it
-   to decide which modules to import.
+5. Once imports establish the target's option tree, use it to project
+   the available native read namespaces. Check the writes emitted by
+   the selected callbacks against their allowlists. Never use the option
+   tree to decide which modules to import.
 
 Keep import selection independent of the final configuration. The outer
 layer works with declarations only. The native module system evaluates
@@ -120,9 +133,10 @@ interface name is still a valid string.
   names are =pkgs= and =lib=.
 - =nativeImports= :: Registered native modules to import for this target.
   Importing a module grants no read or write permission to the feature.
-- =nativeRequires= :: Top-level native option namespaces to read from
-  the target's merged configuration.
-- =nativeWrites= :: Top-level native option namespaces to configure.
+- =nativeRequires= :: Allowlist of top-level native option namespaces
+  that callbacks may read when available on the current target.
+- =nativeWrites= :: Allowlist of top-level native option namespaces
+  that callbacks may write. Entries may be unused on a given target.
 
 ** One argument for all reads
 
@@ -136,9 +150,18 @@ interface under the key =age=. Never pass the full =config=, =options=,
 
 In v1, every entry in =nativeRequires= must also appear in that feature's
 =nativeWrites=. The reverse does not hold. Writing =services= does not
-make =requires.services= available. Check declarations against the chosen
-target's option tree. If a requested namespace is absent, fail with the
-feature, target and namespace. Do not add target-specific permission keys.
+make =requires.services= available. Both lists stay flat, so a feature
+can declare permissions used by different target callbacks. Reject
+blocked names in either list even if they would be unused.
+
+For native reads, include only declared namespaces present in the
+current target's option tree and project their values lazily from the
+merged =config=. Omit an unavailable key from the =requires= argument;
+do not set it to =null=. An unused missing key is harmless. A direct
+read fails when evaluated, and a callback can use an explicit =or=
+fallback for a missing key. A namespace being present does not guarantee
+that every option beneath it has a value. Interface names in =requires=
+still have to resolve.
 
 ** Configuration and contributions
 
@@ -240,32 +263,35 @@ contain a plaintext password. The peer IDs and encrypted files are not
 included in this repository; make them available in your own flake's
 source. In a Git-backed flake, untracked files are not included.
 
-The host configures decryption identities and activation. On NixOS,
-set =age.secrets.<name>.owner= for =syncthing-key=, =syncthing-cert=
-and =syncthing-gui-password= to the account running Syncthing (by
-default, =syncthing=). Agenix defaults to root-owned files, which the
-service account cannot read with the default permissions.
+Keep all agenix configuration in the agenix provider feature, including
+any decryption identities, file ownership and activation settings needed
+by the setup. The provider must make the decrypted files readable by
+the account running the consumer. These settings are downstream policy;
+SNCS only handles the interface and its declared types.
 
-For standalone Home Manager, set =age.secretsDir= in the native home
-configuration to a concrete runtime directory for that user, such as
-=/run/user/1000/agenix= on Linux for UID 1000. The agenix Home Manager
-default contains a shell expression, while the secrets interface
-requires absolute filenames at evaluation time.
+The example interface expects absolute filenames at evaluation time.
+The Home Manager agenix module can return a shell expression instead.
+Adding a local provider for standalone use must satisfy the same path
+contract; SNCS does not require an =age.secretsDir= override.
 
 * Bridges
 
-A bridge turns a Home Manager host into a NixOS feature. It embeds the
-home under =home-manager.users.<user>=. Data flows in the other direction:
-the NixOS host may forward selected interface outputs to that user.
-There is no automatic inheritance.
+=mkBridge= turns a Home Manager host into a selectable NixOS feature.
+In the [[file:../examples/bridges/source-thattemperature.nix][bridge example]], =name= names the generated feature, =host=
+names the Home Manager definition, and =user= names the existing NixOS
+account. The bridge embeds the definition under
+=home-manager.users.<user>=. The home definition can set =home.username=
+and =home.homeDirectory= explicitly when they match the values supplied
+by the NixOS account. These settings do not create that account.
 
-For example, a bridge can forward =syncthing-secrets= while the home
-supplies its own =personal-information=. The bridge requires the forwarded
-interfaces on NixOS. The Home Manager consumer still declares its own
-=requires=, just as it would in a standalone home. When NixOS provides
-the paths, set the NixOS =age.secrets.<name>.owner= entries to the
-receiving user. The home does not need to import agenix or run a second
-provider.
+Data flows in the opposite direction. The bridge's =forward= list names
+interfaces whose outputs come from the NixOS host. The generated bridge
+feature requires those interfaces on NixOS, and each home consumer still
+declares its own =requires=. No other interface is inherited. The
+[[file:../examples/hosts/source-laptop.nix][laptop host]] selects the providers and the bridge, while the
+[[file:../examples/hosts/source-home-manager.nix][home definition]] selects the consumers. The bridge forwards paths, not
+file permissions. Configure the receiving user's file access in the
+agenix provider. The home needs no second provider in this arrangement.
 
 Generate a forwarding module from the interface definition. For each
 forwarded interface, import it *instead of* the ordinary Home Manager
@@ -285,11 +311,15 @@ explicitly requests a namespace and never uses it.
 - Reserve the SNCS interface namespace and =_module= on both targets.
 - On NixOS, reserve =home-manager= for bridge and host integration. This
   includes =users=, =sharedModules= and =extraSpecialArgs= under that root.
-  Keep =specialisation= and =image= at host level because they can embed
-  other NixOS configurations.
-- Apply the checks to both the common and target-specific fragments.
-  Reject any root outside =nativeWrites=. An ordinary feature cannot
-  grant itself a blocked root by adding it to its allowlist.
+  Keep =specialisation= and =image= outside ordinary feature permissions
+  because they can embed other NixOS configurations.
+- An unused =nativeWrites= entry need not exist on the current target.
+  For example, [[file:../examples/features/source-basic-settings.nix][basic-settings]] lists =home= and =system= but only emits
+  the relevant namespace on each target.
+- Apply the write check to the common fragment and the selected target
+  fragment. Reject any emitted root outside =nativeWrites=. Pass allowed
+  definitions through unchanged so the native module system still
+  rejects unknown options. Don't discard actual writes to missing roots.
 
 ** Wrapped definitions and inactive interfaces
 
@@ -320,10 +350,10 @@ limits what a feature can request, but it does not prove ownership:
 =requires.age= can contain definitions from several modules.
 
 SNCS checks the arguments it supplies and the fragments it accepts.
-It cannot isolate arbitrary Nix code. Host imports, aliases and options
-that evaluate nested modules can introduce indirect access. Treat these
-as trusted infrastructure. Use source locations for diagnostics, not as
-proof of who wrote a value.
+It cannot isolate arbitrary Nix code. Registered native modules,
+including any aliases or nested evaluations they introduce, are trusted
+infrastructure. Use source locations for diagnostics, not as proof of
+who wrote a value.
 
 * Implementation and tests
 
@@ -348,10 +378,18 @@ value under test, including nonempty collections. Cover at least:
 - An unused missing input, a demanded missing input, wrong input and
   output types, and an attempted =mkForce= override of a read-only output.
 - A missing special argument, a name collision in =requires=, a native
-  read without matching write permission and an unavailable namespace.
+  read without matching write permission and a blocked declaration
+  even when unused.
+- A flat native allowlist shared across targets. An unused absent write
+  entry is harmless, while writing an unknown option fails. An unavailable
+  native read key is omitted; test an unused key, a demanded key and an
+  explicit fallback.
 - Legal wrapped fragments and prohibited writes under nested =mkMerge=,
   =mkIf= and =mkForce= in both common and target-specific callbacks.
 - A cycle in declarations whose demanded values do not recurse.
-- Syncthing on NixOS, in a standalone home and in an embedded home. Check
-  that forwarding preserves types, rejects local contributions and does
-  not enable the system service or forward outputs to a second user.
+- Host definitions that only select features, standalone publication with
+  explicit =pkgs=, and embedding for the bridge's named account. Verify
+  that matching home identity settings merge and conflicting ones fail.
+- Syncthing on NixOS and in an embedded home. Check that forwarding
+  preserves types, rejects local contributions, and does not enable the
+  system service or forward outputs to a second user.
