@@ -8,7 +8,7 @@ inputs.sncs.lib.mkBridge {
   host = "thattemperature";
   user = "thattemperature";
 
-  # Personal information and peer settings stay local to the home.
+  # The home consumes the explicitly forwarded interface outputs.
   forward = [
     "personal-information"
     "syncthing-private"
