@@ -1,5 +1,5 @@
 # Design sketch of mkInterface's result, not a public source module.
-# Both module variants use the same output declaration and option helper.
+# The local module evaluates each output. The forwarding module only reads it.
 
 {
   lib,
@@ -29,12 +29,19 @@ let
   mkForwardingInterfaceModule =
     { osConfig, ... }:
     let
-      valueFor = name: lib.getAttrFromPath (outputPath ++ [ name ]) osConfig;
+      # Pass the parent value through unchanged. Boxing keeps even an
+      # attribute set with a _type field out of Nix's definition syntax.
+      forward =
+        name: _:
+        lib.mkOption {
+          type = lib.types.raw;
+          readOnly = true;
+          default.value = lib.getAttrFromPath (outputPath ++ [ name ]) osConfig;
+          apply = box: box.value;
+        };
     in
     {
-      options = lib.setAttrByPath outputPath (
-        helpers.mkInterfaceOutputOptions interface.outputs valueFor
-      );
+      options = lib.setAttrByPath outputPath (lib.mapAttrs forward interface.outputs);
     };
 
   localExports = map (class: {

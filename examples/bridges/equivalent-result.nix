@@ -22,9 +22,10 @@ helpers.emitRegistration {
 #   childModules = assembleHostModules catalogs evaluatorModules {
 #     host = binding.childHost;
 #     forwardedNames = binding.forward;
+#     user = binding.user;
 #   };
 #   nativeModule = mkBridgeModule binding childModules;
 # Its trusted NixOS configuration has the shape:
 #   home-manager.useGlobalPkgs = true;
 #   home-manager.users.${binding.user}.imports = childModules;
-# The child list already contains that user's context and forwarding modules.
+# Each child feature closes over this user's routing data.

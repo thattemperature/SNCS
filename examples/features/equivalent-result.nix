@@ -5,24 +5,28 @@ rawFeature:
 let
   feature = helpers.normalizeFeatureDeclaration rawFeature;
 
+  # Assembly supplies the class and routing data before the evaluator
+  # asks which configuration keys this module defines.
   mkTargetFeatureModule =
-    class:
-    # assembleHostModules installs this private argument per evaluation.
+    class: context:
     {
       config,
       options,
       pkgs,
       lib,
-      sncsTargetContext,
       ...
     }:
     let
       interfaceOutputs = lib.attrByPath var.interfaceOutputsPath { } config;
       requires = helpers.buildRequires feature {
         inherit config options interfaceOutputs;
+        # Validate specialRequires names in metadata. A missing evaluator
+        # argument fails only when its value is demanded.
         targetArguments = { inherit pkgs lib; };
       };
 
+      # Both guards traverse only mkMerge, mkIf and mkOverride at the
+      # fragment boundary. Option-level wrappers stay with the evaluator.
       check = helpers.checkNativeFragment feature var.blockedNativeRoots.${class};
       targetCallback = feature.${var.targetCallbackNames.${class}} or (_: { });
       common = (feature.commonModule or (_: { })) requires;
@@ -30,22 +34,21 @@ let
       contributions = (feature.extendModule or (_: { })) requires;
     in
     {
-      config = lib.mkMerge [
-        (check common)
-        (check target)
-        (helpers.routeInterfaceContributions feature sncsTargetContext contributions)
-      ];
+      # Check the supplied keys even if every callback ignores requires.
+      # buildRequires leaves the values lazy.
+      config = builtins.seq requires (
+        lib.mkMerge [
+          (check common)
+          (check target)
+          (helpers.routeInterfaceContributions feature context contributions)
+        ]
+      );
     };
-
-  moduleExports = map (class: {
-    inherit class;
-    kind = "feature";
-    inherit (feature) name;
-    module = mkTargetFeatureModule class;
-  }) var.classes;
 in
 helpers.emitRegistration {
   kind = "feature";
   inherit (feature) name;
   declaration = feature;
-} moduleExports
+  # Store a factory on the private record, not in flake.modules.
+  mkModule = mkTargetFeatureModule;
+} [ ]
