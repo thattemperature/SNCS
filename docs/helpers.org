@@ -24,22 +24,22 @@ unused lazy assertion.
   constructor name collisions. The default =flake.lib= calls it with
   SNCS's pin; authors can pass a different library. Neither form
   changes the target evaluator's =requires.lib=.
-- *generatedModuleName* uses the prefixes in =var/= to separate
-  ordinary features, local interfaces, forwarding modules and native
-  exports. It does not change the logical name used in =requires=,
-  =extends= or =host.features=. The class remains the outer key in
-  =flake.modules=.
+- *generatedModuleName* uses the prefixes in =var/= to separate local
+  interfaces, forwarding modules and native exports. Logical names in
+  =requires=, =extends= and =nativeImports= stay unchanged.  The class
+  remains the outer key in =flake.modules=.
 - *emitRegistration* returns a flake-parts module attribute set. It
   emits one uncollapsed registration record and its deferred module
   exports. Source examples already provide the outer module function,
   so the constructor must not return another function at that
   boundary. The input record contains =kind=, =name= and the
-  declaration. Preserve the registering module's provenance when
+  declaration. For ordinary features also retain =mkModule= on the
+  private record. Preserve the registering module's provenance when
   collecting the definition. Each export identifies its class, kind,
   logical name and deferred module. Use the same naming helper for
   readers and writers. Keep provenance for diagnostics, not as proof
-  of authorization. A host or bridge may have no deferred exports at
-  registration; a bridge target can only be resolved with the catalog.
+  of authorization. Hosts, bridges and ordinary features pass =[ ]=
+  for =moduleExports=. A factory is not a deferred module.
 - *normalizeFeatureDeclaration* checks the declaration shape and fills
   missing dependency and permission lists with =[ ]=. It preserves the
   callback functions without calling them. In this design, an omitted
@@ -65,10 +65,10 @@ unused lazy assertion.
   mkNativeModule = { name, nixosModule, homeManagerModule }: flakePartsModule
 #+end_example
 
-- *mkFeature* normalizes the rule lists and registers a feature. It
-  uses =mkTargetFeatureModule= for both target classes. The deferred
-  modules take the private target context when evaluated, not at
-  registration.
+- *mkFeature* normalizes the declaration and registers the partially
+  applied function ~mkModule = mkTargetFeatureModule feature~. Host
+  assembly supplies the remaining arguments; the source still returns
+  a flake-parts attribute set.
 - *mkInterface* validates the input and output schema shapes and
   registers one contract. An input has a Nix option =type=; an output
   has a =type= and a =value= function of the interface's own
@@ -93,11 +93,11 @@ unused lazy assertion.
   buildCatalog = registrationRecords: catalogs
   resolveHostFeatures = catalogs: host: orderedFeatures
   resolveNativeImports = catalogs: class: orderedFeatures: orderedNativeModules
-  resolveInterfaceModules = catalogs: requiredNames: forwardedNames: {
-    modules; activeLocalNames; forwardedNames;
+  resolveInterfaceModules = catalogs: class: orderedFeatures: forwardedNames: {
+    modules; activeLocalNames;
   }
   resolveHostBridges = catalogs: nixosHost: orderedFeatures: bridgeBindings
-  assembleHostModules = catalogs: evaluatorModules: { host, forwardedNames }: orderedModules
+  assembleHostModules = catalogs: evaluatorModules: { host, forwardedNames, user }: orderedModules
   evalNixosHost = nixosSystem: orderedModules: nixosConfiguration
   evalStandaloneHome = homeManagerConfiguration: pkgs: orderedModules: homeConfiguration
 #+end_example
@@ -115,15 +115,17 @@ unused lazy assertion.
 - *resolveNativeImports* collects requests in selected feature order,
   preserves the order within each request list, and keeps the first
   occurrence of each name. Resolve only registered native modules for
-  the class. On failure, name the first requester, module and target.
-- *resolveInterfaceModules* resolves the union of feature =requires=
-  names, including a bridge's =forward= names on its parent. An
-  unknown required interface fails; =extends= activates nothing. A
-  child requirement in =forwardedNames= selects the forwarding
-  variant, and every other child requirement selects the local
-  variant. Return the full =forwardedNames= list separately from the
-  modules selected. The unused-forwarding choice is described in
-  [[file:architecture.org][architecture.org]].
+  the class. Skip bridges. On failure, name the first requester,
+  module and target.
+- *resolveInterfaceModules* collects =requires= from the selected
+  records, including a bridge's =forward= names on its parent. Report
+  an unknown requirement with its requester and target. Ignore
+  =extends= here. For each distinct requirement, select the local
+  module for =class= unless the home receives it via =forwardedNames=;
+  in that case select only the forwarding variant. A forwarded name
+  absent from the child's requirements selects neither variant. Return
+  the modules and the names of the local interfaces. Leave the full
+  =forwardedNames= list intact for =routeInterfaceContributions=.
 - *resolveHostBridges* resolves each selected bridge's child as a Home
   Manager definition. Reject a missing or wrong-class definition and
   two distinct selected bridges binding the same user on one parent.
@@ -131,59 +133,73 @@ unused lazy assertion.
   emission. Each binding carries =childHost=, the resolved host
   definition, along with =user= and the full =forward= list. Do not
   read account data from target =config= here.
-- *assembleHostModules* delegates to the preceding resolvers. It adds
-  the framework context module, native imports, interface modules and
-  feature modules. Emit the features as a list in selection order,
-  using =mkBridgeModule= in place of each selected bridge. Recursively
-  assemble each child with its own forwarding list. The trusted
-  =evaluatorModules= input supplies the Home Manager NixOS integration
-  once if the parent selects bridges. It is not a public host module
-  argument. No callback or option value is evaluated to determine
-  imports.
-- *evalNixosHost* invokes the selected =nixosSystem= with the
-  assembled list. Machine features can set =nixpkgs.hostPlatform=
-  without a legacy =system= argument. It returns the evaluator's
-  configuration.
+- *assembleHostModules* starts with =forwardedNames = [ ]= and =user =
+  null= for a top-level host. Resolve native imports and interface
+  modules first. Keep the full forwarding list even when only some
+  names are required. Emit ordinary features and bridges in selection
+  order. For an ordinary feature, use:
+
+  #+begin_example
+    context = { inherit activeLocalNames forwardedNames user; };
+    nativeModule = record.mkModule host.class context;
+  #+end_example
+
+  For a bridge, recursively assemble the child with =binding.forward=
+  and =binding.user=, then use =mkBridgeModule=. Include the trusted
+  Home Manager NixOS integration from =evaluatorModules= once per
+  parent with bridges. Never evaluate callbacks or target option
+  values to decide imports.
+- *evalNixosHost* calls =nixosSystem= with the modules assembled for
+  =sncs.nixosConfigurations.<name>= and returns its configuration.
+  Machine features can set =nixpkgs.hostPlatform= without a legacy
+  =system= argument.
 - *evalStandaloneHome* invokes =homeManagerConfiguration= with the
-  assembled list and the publication's explicit =pkgs=. It returns the
-  standalone evaluator's configuration. Embedding does not call it.
+  assembled list and =sncs.homeConfigurations.<name>.pkgs=. It returns
+  the standalone evaluator's configuration. Embedding does not call
+  it.
 
 * Target module generation and guards
 
 #+begin_example
-  mkTargetFeatureModule = feature: class: deferredNativeModule
+  mkTargetFeatureModule = feature: class: context: deferredNativeModule
   buildRequires = feature: { config, options, interfaceOutputs, targetArguments }: requires
   projectNativeReads = names: options: config: lazyNativeProjection
   mapFragmentBodies = transform: fragment: checkedOrRewrittenFragment
   checkNativeFragment = feature: blockedRoots: fragment: checkedFragment
-  routeInterfaceContributions = feature: { activeLocalNames, forwardedNames }: fragment: configFragment
+  routeInterfaceContributions = feature: context: fragment: configFragment
 #+end_example
 
-- *mkTargetFeatureModule* reads the private context for the current
-  evaluation and constructs one =requires= attrset. Invoke only
+- *mkTargetFeatureModule* closes over the routing context. The native
+  evaluator supplies =config=, =options=, =pkgs= and =lib=. Force the
+  outer =requires= set with =builtins.seq= before returning the merged
+  configuration, even if the callbacks ignore it. Invoke only
   =commonModule=, the selected class callback, and =extendModule= when
   defined. Check common and target bodies separately, route the
   contributions, and combine the results with native =mkMerge=.
 - *buildRequires* combines three disjoint sets: declared interface
   outputs, requested =pkgs= and =lib= from the current evaluator, and
-  the native read projection. Reject colliding supplied keys before
-  merging; report a requested special argument that is unavailable.
-  Do not pass raw evaluator arguments or eagerly force supplied
-  values.  Proposed collision rule: an omitted native key does not
-  collide with a supplied interface or special key.
+  the native read projection. Derive keys from declarations and the
+  target option tree, never from merged =config=. Reject collisions
+  before merging. An omitted native key does not collide. Each valid
+  =specialRequires= name contributes a key even if its value is
+  unused. Look up =targetArguments.${name}= only on demand: the key
+  alone cannot prove that the evaluator supplied a value. Keep all
+  lookups lazy and never pass through raw evaluator arguments.
 - *projectNativeReads* takes only declared read names present as
   top-level keys in the target =options= tree. A namespace may group
   nested options and need not itself be a leaf option. Project the
   corresponding values from =config= lazily, without consulting
   =isDefined=. An absent key is omitted; a present but undefined value
   fails normally when demanded. An =or= fallback only handles absence.
-- *mapFragmentBodies* delegates wrapper traversal to the target
-  library's =modules.mapDefinitionValue=. Apply the transform to plain
-  definition bodies, including those under =mkIf false=, without
-  forcing conditions or leaf values. Preserve recognized wrappers;
-  reject malformed bodies or residual unknown wrappers. Use the
-  returned fragment as the actual definition so checks run when its
-  shape is consumed.
+- *mapFragmentBodies* walks only whole-fragment wrappers. For
+  =mkMerge=, map over =contents=; for =mkIf= and =mkOverride=, recurse
+  into =content=. Preserve conditions and priorities without forcing
+  them. Each node must be an attribute set. Reject any other =_type=.
+  Apply =transform= to each plain body, even under =mkIf false=,
+  without inspecting option values. Return the resulting fragment as
+  the actual definition. Using =lib.modules.mapDefinitionValue= alone
+  would also preserve =mkBefore= and =mkDefinition=, which cannot wrap
+  a whole configuration.
 - *checkNativeFragment* checks every emitted root against
   =nativeWrites= and the target blocklist. The callback returns
   definitions only, not =imports=, =options= or an arbitrary
@@ -192,10 +208,11 @@ unused lazy assertion.
   see it.
 - *routeInterfaceContributions* checks each body's interface keys.
   Reject any name outside =extends=, then reject any name in the full
-  forwarding list before filtering. Keep only active-local names and
-  place those definitions under the private interface input path. Do
-  not force the dropped values or emit the input path if nothing
-  remains. Preserve supported wrappers around routed bodies.
+  forwarding list before filtering. Report the feature, destination
+  and =context.user=. Keep only active-local names and place those
+  definitions under the private interface input path. Do not force the
+  dropped values or emit the input path if nothing remains. Preserve
+  supported wrappers around routed bodies.
 
 * Interface and bridge generation
 
@@ -213,29 +230,31 @@ unused lazy assertion.
 - *mkInterfaceOutputOptions* declares each type with =readOnly = true=
   and one framework-owned definition, supplied lazily by calling
   =valueFor= on the output name. The sketch uses the option default as
-  that definition; it does not add a second config assignment. A local
-  and a forwarded output use exactly the same declared type.
+  that definition; it does not add a second config assignment. Only
+  local modules use this helper.
 - *mkLocalInterfaceModule* declares inputs and outputs at the
   interface's private paths. Its value supplier applies each output
   function to this interface's own merged input record. There is no
   separate evaluation of the input set or its unused fields.
-- *mkForwardingInterfaceModule* declares outputs only at the child's
-  normal interface output path. Its supplier reads the corresponding
-  parent output through =osConfig=. It never declares inputs or runs
-  the local transformation. This module substitutes for, never
-  complements, the local variant in the receiving home.
+- *mkForwardingInterfaceModule* maps the output names to read-only
+  =lib.types.raw= options at the same path in the child. Wrap each
+  parent lookup in ={ value = ...; }= as the option default and use
+  ~apply = box: box.value~ to unwrap it. This keeps a parent's =_type=
+  field from being interpreted as a definition wrapper. Only the
+  parent applies the declared type. The child declares no inputs, runs
+  no output functions and omits the local variant.
 - *mkBridgeModule* connects the assembled child modules to
   =home-manager.users.<user>= and uses the parent's package set. It is
   trusted SNCS wiring, not a feature callback authorized to write
-  =home-manager=. The per-user routing context is part of the child
-  module list, not a global Home Manager argument.
+  =home-manager=. The child modules already capture per-user routing;
+  do not install it as a global Home Manager argument.
 
 * Reading the sketches
 
 - The [[file:../examples/features/equivalent-result.nix][feature sketch]] follows =mkFeature= into =mkTargetFeatureModule=
   and the callback guards.
 - The [[file:../examples/interfaces/equivalent-result.nix][interface sketch]] shows local and output-only forwarding modules
-  built from the same output declarations.
+  with the same names but different option types.
 - The [[file:../examples/hosts/equivalent-result.nix][host sketch]] registers the host and preserves the feature list;
   publication is separate.
 - The [[file:../examples/bridges/equivalent-result.nix][bridge sketch]] registers a selectable feature and shows how the
@@ -244,7 +263,4 @@ unused lazy assertion.
   without activating them.
 
 The sketches accept private helper dependencies explicitly. The public
-authoring shape is shown in the =source-*.nix= files. The sketches use
-literal interface names instead of =getInterfaceNames= and share
-output declarations instead of copying their types with
-=getInterfaceOutputsTypes=.
+authoring shape is shown in the =source-*.nix= files.

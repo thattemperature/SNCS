@@ -21,10 +21,10 @@ API. The library does not implement it yet. The
 [[file:architecture.org][implementation structure]] and [[file:helpers.org][helper contracts]] for the proposed
 internals.
 
-Each source example is a flake-parts module. Add its path directly to
-the appropriate flake's =imports= list; do not call it with an extra
-set of parameters. Supply any required local files alongside the
-example.
+Each source example is a plain flake-parts module. Import local
+examples by path and supply any required files alongside them. When
+exporting registrations to another flake, bind the provider's inputs
+as shown below. The source modules need no extra parameter layer.
 
 * Authoring library
 
@@ -86,8 +86,12 @@ and host metadata, then publishes the selected configurations. The top
 level does not reconstruct a provider's feature or native-module
 registrations.
 
-For example, a consumer flake can compose the provider and host
-modules directly:
+** Publishing a configuration
+
+Use the option for the target class. The attribute name selects the
+output name and =host= selects a registered definition. They may
+differ. For example, this consumer publishes
+=nixosConfigurations.laptop=:
 
 #+begin_src nix
   { inputs, ... }:
@@ -96,20 +100,73 @@ modules directly:
       inputs.sncs.flakeModules.default
       inputs.my-features.flakeModules.default
       ./hosts/source-laptop.nix
+      ./hosts/source-home-manager.nix
       ./bridges/source-thattemperature.nix
     ];
+
+    sncs.nixosConfigurations.laptop = {
+      host = "laptop";
+    };
   }
 #+end_src
 
-The provider's =flakeModules.default= is itself a flake-parts module
-that imports its feature, interface and native-module registration
-modules. Importing a host module registers that host definition. SNCS
-then publishes the selected host definitions as
-=nixosConfigurations.<name>= or =homeConfigurations.<name>= according
-to their class. For a standalone Home Manager output, the top-level
-publisher supplies =pkgs= while evaluating the selected host. This
-example is the complete composition boundary; it does not require a
-public =mkConfigurations= function.
+The SNCS adapter imports =flake-parts.flakeModules.modules= for the
+consumer so that separate registrations can contribute to
+=flake.modules=. The laptop embeds the home through its bridge. This
+creates no standalone =homeConfigurations= output.
+
+For a standalone home, use the following request in a consumer that
+registers the [[file:../examples/hosts/source-home-manager.nix][home definition]] with its local providers enabled. A
+standalone home receives no forwarded interfaces from a parent.
+
+#+begin_src nix
+  { inputs, ... }:
+  {
+    sncs.homeConfigurations.thattemperature = {
+      host = "thattemperature";
+      pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
+    };
+  }
+#+end_src
+
+This publishes =homeConfigurations.thattemperature=. Only standalone
+requests take =pkgs=, and it is required. The two output sets can
+reuse the same output name. An unknown host or a host of the wrong
+class is an error.
+
+** Exporting a provider bundle
+
+A path in an exported =imports= list is evaluated with the
+*consumer's* =inputs=. For example, a bare path to the agenix
+registration would require the consumer to supply agenix and could
+select its version. Instead, bind the provider's =inputs= in the
+provider flake. Here is the agenix portion of a provider bundle,
+relative to =examples/=:
+
+#+begin_src nix
+  { inputs, ... }:
+  let
+    register = path: inputs.flake-parts.lib.importApply path { inherit inputs; };
+  in
+  {
+    imports = [ inputs.flake-parts.flakeModules.flakeModules ];
+    flake.flakeModules.default = {
+      imports = [
+        (register ./native-modules/source-agenix.nix)
+        (register ./features/source-agenix-syncthing.nix)
+        (register ./interfaces/source-syncthing-secrets.nix)
+      ];
+    };
+  }
+#+end_src
+
+=importApply= calls each source module with its ordinary =inputs=
+argument and retains the source location. This works for these modules
+because they need no other flake-parts arguments. Include the other
+registrations in the same way. The consumer imports just the bundle;
+target =pkgs= and =lib= still come from the target evaluator.
+
+** From registration to evaluation
 
 1. Collect metadata from the selected flakes. Keep separate catalogs
    for features, interfaces and registered native modules. A feature
@@ -182,8 +239,10 @@ interface name is still a valid string.
 - =requires= :: Interfaces to activate and read outputs from.
 - =extends= :: Interfaces to contribute inputs to. This list must be
   disjoint from =requires= and does not activate an interface.
-- =specialRequires= :: Arguments from the target evaluator. The
-  supported names are =pkgs= and =lib=.
+- =specialRequires= :: Arguments from the target evaluator. Reject
+  names other than =pkgs= and =lib= during metadata collection. Keep
+  requested values lazy. If the evaluator fails to supply one, the
+  error occurs when the callback demands its value.
 - =nativeImports= :: Registered native modules to import for this
   target.  Importing a module grants no read or write permission to
   the feature.
@@ -197,7 +256,9 @@ interface name is still a valid string.
 The =requires= declaration is a list of names. The =requires= argument
 to each callback is an attribute set. Build it from the selected
 interface outputs, special arguments and native reads. Reject
-collisions between these sources before combining them.
+collisions between supplied keys even when no callback reads them. An
+absent native namespace supplies no key. Check names without forcing
+the corresponding values.
 
 For example, a feature cannot receive both a native namespace and an
 interface under the key =age=. Never pass the full =config=,
@@ -257,11 +318,11 @@ registration.
 
 =mkNativeModule= registers at least one target module under a name.
 Publish the supplied modules under reserved names such as
-=flake.modules.nixos.sncs-native-agenix=. Keep registration metadata
-so that conflicting registrations can be diagnosed before flake-parts
-merges definitions. Only registered names are valid in
-=nativeImports=. An ordinary flake export or a generated feature
-module is not eligible.
+=flake.modules.nixos.sncs-native-agenix=. Check the separate
+registration records for duplicates before resolving a module by its
+export key. The merged export alone cannot identify duplicate
+registrations. Only registered names are valid in =nativeImports=. An
+ordinary flake export or a generated feature module is not eligible.
 
 Registration alone imports nothing into a host. If two enabled
 features request =agenix=, resolve the name once for that target. If
@@ -372,13 +433,25 @@ target is an embedded Home Manager host plus a NixOS user; two
 selected bridges targeting the same user are an error rather than an
 implicit module merge.
 
-Generate a forwarding module from the interface definition. For each
-forwarded interface, import it *instead of* the ordinary Home Manager
-interface module. It declares the same typed, read-only outputs and
-gets their values from =osConfig= internally. It declares no local
-inputs and does not repeat the transformation. Reject local
-contributions to a forwarded interface. Report the feature, interface
-and destination user.
+Only the selected child features' =requires= activate interfaces in
+the home. For each required name in =forward=, import the forwarding
+module *instead of* the local interface module. It exposes the same
+read-only output names and no inputs. A declared requirement counts
+even if the callback never evaluates the output.
+
+For example, remove =syncthing= from the example home while leaving
+=syncthing-secrets= in =forward=. The parent still activates that
+interface. No remaining child feature requires it, so the child
+declares no options for it. Reject local contributions to all names in
+=forward=, including this unread interface. Report the feature,
+interface and destination user.
+
+The parent evaluates each demanded output against its declared type.
+The child reads that result from =osConfig= through a read-only
+=lib.types.raw= option. Only the internal option metadata differs:
+features see the parent's final value at the usual path. Reusing the
+original option type could run a nested =apply= twice or supply a
+second definition for a read-only submodule default.
 
 * Enforcement in generated modules
 
@@ -419,11 +492,14 @@ fails there; SNCS must not silently discard an actual write.
 
 ** Wrapped definitions and inactive interfaces
 
-Use =lib.modules.mapDefinitionValue= to apply structural checks to the
-bodies of wrapped definitions. A shallow key check misses writes
-inside =lib.mkMerge=. Preserve supported wrappers and reject unknown
-wrappers at the fragment boundary. Check the shape even under
-=lib.mkIf false= without forcing the condition or the option values.
+Common, target and contribution callbacks may wrap a whole fragment in
+=mkMerge=, =mkIf= or =mkOverride= (including =mkDefault= and
+=mkForce=). Check each nested body, even under =mkIf false=, without
+forcing conditions or option values. Reject any other wrapper at this
+boundary, including =mkBefore=, =mkAfter= and =mkDefinition=. Leave
+individual option values to the native evaluator. For example, use ~{
+home.packages = lib.mkBefore [ pkg ]; }~ rather than placing
+=mkBefore= around the entire fragment.
 
 For each contribution body, check the destination names against the
 feature's =extends= declaration:
@@ -457,19 +533,27 @@ proof of who wrote a value.
 
 * Implementation and tests
 
-Use =flake.modules.<class>.<name>= for deferred modules. Give
-features, interfaces, forwarding modules and native registrations
-distinct internal names. Keep feature selectors and finer option-path
-permissions out of v1.
+Use =flake.modules.<class>.<name>= for local interfaces, forwarding
+modules and registered native modules, with distinct internal names.
+An ordinary feature registers a private module factory instead. During
+assembly, bind the target class and routing data to get a native
+module. Never derive routing keys from =_module.args= or target
+=config=. Keep feature selectors and finer option-path permissions out
+of v1.
 
 Use small module evaluations to test the rules. Force the particular
 value under test, including nonempty collections. Cover at least:
 
 - All six declarations defaulting to empty lists. Reject empty names,
   functions and raw module values in place of names.
-- Registration without activation, repeated requests, duplicate
-  registrations and a missing module for the selected target. Check
-  that importing a module alone grants no native permissions.
+- Import a provider bundle into a consumer without agenix and one with
+  a different agenix. Both must select the provider's modules.
+- Import two providers through the consumer adapter. Resolve distinct
+  exports, then repeat with a duplicate name and check that the
+  catalog error identifies both sources.
+- Registration without activation, repeated requests and a missing
+  module for the selected target. Check that importing a module alone
+  grants no native permissions.
 - Interface definitions using only =inputs.sncs.lib= and a feature
   requesting the target library through =specialRequires=.
 - Missing features, unknown interfaces, duplicates across flakes and a
@@ -479,23 +563,37 @@ value under test, including nonempty collections. Cover at least:
 - An unused missing input, a demanded missing input, wrong input and
   output types, and an attempted =mkForce= override of a read-only
   output.
-- A missing special argument, a name collision in =requires=, a native
-  read without matching write permission and a blocked declaration
-  even when unused.
+- Reject an unsupported special argument during metadata collection.
+  With bare =lib.evalModules= and no =pkgs=, requesting =pkgs= and
+  listing the keys of =requires= must succeed. Reading a package must
+  fail. A key collision must fail even if the callback ignores
+  =requires=.
+- Reject a native read without matching write permission and a blocked
+  declaration even when unused.
 - A flat native allowlist shared across targets. An unused absent
   write entry is harmless, while writing an unknown option fails. An
   unavailable native read key is omitted; test an unused key, a
   demanded key and an explicit fallback.
 - A host feature list whose repeated names are deduplicated by first
   occurrence, while emitted module order follows the remaining list.
-- Legal wrapped fragments and prohibited writes under nested
-  =mkMerge=, =mkIf= and =mkForce= in both common and target-specific
-  callbacks.
+- Check legal and prohibited writes under nested =mkMerge=, =mkIf= and
+  =mkForce= in all three callbacks. Reject =mkBefore= and
+  =mkDefinition= around a fragment, even under =mkIf false=. Verify
+  that =mkBefore= still orders a list option.
 - A cycle in declarations whose demanded values do not recurse.
-- Host definitions that only select features, standalone publication
-  with explicit =pkgs=, and embedding for the bridge's named
-  account. Verify that matching home identity settings merge and
-  conflicting ones fail.
-- Syncthing on NixOS and in an embedded home. Check that forwarding
-  preserves types, rejects local contributions, and does not enable
-  the system service or forward outputs to a second user.
+- Publish distinct hosts under the same output name in both classes.
+  Reject unknown hosts, class mismatches and missing standalone
+  =pkgs=. Embedding alone must not publish a standalone home. Verify
+  that matching home identity settings merge and conflicting ones
+  fail.
+- Forward a submodule with a nested read-only default and an =apply=
+  that appends a suffix. The default must survive and both targets
+  must see exactly one suffix. Reject overrides in the child.
+- Embed two homes with different routing for the same interface.
+  Reject local contributions only in the home receiving that
+  interface.
+- Forward an interface no child feature requires. Check that the
+  parent declares it, the child omits it and a child contribution
+  still fails.
+- Exercise Syncthing on NixOS and in an embedded home. Forwarding to
+  the home must not enable the system service.
