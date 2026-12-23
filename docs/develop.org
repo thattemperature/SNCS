@@ -16,10 +16,13 @@ interface. Replacing agenix with sops-nix changes the provider, not
 the consumer.
 
 This document and the =source-*.nix= examples describe the intended v1
-API. The library does not implement it yet. The
-=equivalent-result.nix= files illustrate the generated modules. See
-[[file:architecture.org][implementation structure]] and [[file:helpers.org][helper contracts]] for the proposed
-internals.
+API. The first implementation supports =mkHost=, native-only
+=mkFeature= declarations and NixOS publication. It does not yet
+support interfaces, registered native imports, bridges or Home Manager
+publication. See the [[file:development.org][development workflow]] for the runnable subset.
+The =equivalent-result.nix= files illustrate the generated
+modules. See [[file:architecture.org][implementation structure]] and [[file:helpers.org][helper contracts]] for the
+proposed internals.
 
 Each source example is a plain flake-parts module. Import local
 examples by path and supply any required files alongside them. When

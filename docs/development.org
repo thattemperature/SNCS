@@ -1,0 +1,73 @@
+#+TITLE: Developing SNCS
+
+Start with the behavior in [[file:develop.org][develop.org]]. Use [[file:architecture.org][architecture.org]] to decide
+where it belongs and [[file:helpers.org][helpers.org]] for internal contracts. If an example
+or a sketch disagrees with the public contract, resolve the
+disagreement before coding. A sketch is not a test oracle.
+
+* One behavior at a time
+
+1. *Red.* Add one small test under =tests/= for the next observable
+   behavior. For a bug, reproduce it first. Run the test and verify
+   that it fails for the intended reason. A broken fixture, a syntax
+   error or a missing input does not count.
+2. *Green.* Implement just enough to satisfy the contract. Run the new
+   test and the full suite. Do not weaken an assertion to make the
+   implementation pass.
+3. *Refactor.* Simplify while the suite stays green. Keep private
+   helpers private. Test what the caller observes, not the sequence of
+   helper calls.
+
+Repeat through the smallest useful path from a declaration to its
+result. Integrate that path before moving to the next behavior. Do not
+write every constructor before testing composition. A single commit
+can contain the regression test and its fix; run the full suite before
+each implementation commit.
+
+* Readability
+
+Prefer explicit, readable code over shorter expressions or marginal
+performance gains. Name bindings after the rule they check. Separate
+registration, feature selection and native evaluation so a reader can
+see when each check runs. Introduce a helper when it makes that flow
+clearer. Explain deliberate strictness or laziness at the call site.
+
+* Choose the smallest real evaluator
+
+- Test catalog lookup, duplicate detection and ordering with pure Nix.
+- Use =lib.evalModules= for option types, merging, permissions and
+  forwarding. Do not mock the module system.
+- Use separate provider and consumer flake-parts evaluations for input
+  ownership. Use real NixOS and Home Manager evaluations for
+  publication and embedding.
+- Exercise the [[file:../examples/][source examples]] with controlled fixtures for private
+  files. Keep private data out of the repository. Report evaluation,
+  builds and activation separately.
+
+Force the exact result under test. For a lazy projection, first list
+its keys, then demand a selected value. Give an inactive contribution
+a throwing payload and verify that an unrelated result still
+evaluates. For an expected rejection, check the diagnostic when its
+cause matters: an unrelated evaluation failure must not satisfy the
+test. Avoid forcing an entire system configuration.
+
+* Running the tests
+
+From the repository root, run =bash tests/run.sh=. To inspect one
+result, run =nix eval --impure --json --file tests/default.nix
+laptop=. The tests use the local flake and its locked inputs. Add new
+source files to Git before running them so that Nix sees those files.
+
+The [[file:../tests/feature-modules.nix][module tests]] supply only the option declarations needed by each
+feature. In particular they omit =pkgs=: listing a requested key must
+succeed even when reading its value would fail. The [[file:../tests/default.nix][publication tests]]
+check selection errors by reading only =class=, before forcing any
+configuration value.
+
+The adapter currently calls =nixosSystem= from SNCS's pinned Nixpkgs.
+The first integration test publishes a small NixOS host using the
+[[file:../examples/features/source-host-laptop.nix][laptop]] and [[file:../examples/features/source-basic-settings.nix][basic settings]] features. The full example host also needs a
+bridge and interface providers. The test uses a separate host
+declaration rather than silently ignoring unsupported features. The
+derivation test adds a container boot fixture and evaluates the system
+derivation path; it does not build or activate the system.
