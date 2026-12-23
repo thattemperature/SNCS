@@ -4,6 +4,12 @@
 
   options.sncsInternal = {
 
+    types = lib.mkOption {
+      internal = true;
+      type = lib.types.lazyAttrsOf lib.types.optionType;
+      description = "Private types for SNCS declarations and registrations.";
+    };
+
     var = lib.mkOption {
       internal = true;
       type = lib.types.lazyAttrsOf lib.types.raw;

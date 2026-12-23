@@ -3,6 +3,7 @@
   imports = [
     ./lib
     ./options
+    ./types
   ];
 
 }
