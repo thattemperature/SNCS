@@ -57,7 +57,9 @@ let
     inherit (interface) name;
     module = mkForwardingInterfaceModule;
   };
+
 in
+
 helpers.emitRegistration {
   kind = "interface";
   inherit (interface) name;

@@ -1,19 +1,17 @@
 # Design sketch of mkBridge's result, not a public source module.
+
 { helpers }:
-bridge@{
-  name,
-  host,
-  user,
-  forward,
-}:
+
+bridge:
+
 # A bridge occupies the feature namespace but does not yet have a native
 # module to export. The child's host definition may be in another flake.
 helpers.emitRegistration {
   kind = "bridge";
-  inherit name;
+  inherit (bridge) name;
   declaration = bridge // {
     class = "nixos";
-    requires = forward;
+    requires = bridge.forward;
   };
 } [ ]
 

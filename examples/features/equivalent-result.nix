@@ -1,8 +1,12 @@
 # Design sketch of mkFeature's result, not a public source module.
 # The private dependencies are explicit here to show the helper calls.
+
 { var, helpers }:
+
 rawFeature:
+
 let
+
   feature = helpers.normalizeFeatureDeclaration rawFeature;
 
   # Assembly supplies the class and routing data before the evaluator
@@ -44,7 +48,9 @@ let
         ]
       );
     };
+
 in
+
 helpers.emitRegistration {
   kind = "feature";
   inherit (feature) name;
