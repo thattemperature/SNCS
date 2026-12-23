@@ -171,8 +171,10 @@ target =pkgs= and =lib= still come from the target evaluator.
 
 ** From registration to evaluation
 
-1. Collect metadata from the selected flakes. Keep separate catalogs
-   for features, interfaces and registered native modules. A feature
+1. Each constructor contributes to its own typed list under
+   =sncs.registrations=. For example, =mkHost= contributes to =hosts=
+   and =mkFeature= to =features=. The adapter indexes these lists by
+   name. Consumers do not need to filter the registrations. A feature
    and an interface may share a name. Reject duplicate names within
    each catalog and report both sources. For native modules, check
    names per target.
@@ -538,9 +540,10 @@ proof of who wrote a value.
 
 Use =flake.modules.<class>.<name>= for local interfaces, forwarding
 modules and registered native modules, with distinct internal names.
-An ordinary feature registers a private module factory instead. During
-assembly, bind the target class and routing data to get a native
-module. Never derive routing keys from =_module.args= or target
+An ordinary feature registers a declaration, never a module factory.
+During assembly, SNCS generates the guarded native module from that
+declaration, the target class and the routing data. Never derive
+routing keys from =_module.args= or target
 =config=. Keep feature selectors and finer option-path permissions out
 of v1.
 

@@ -44,6 +44,12 @@ clearer. Explain deliberate strictness or laziness at the call site.
   files. Keep private data out of the repository. Report evaluation,
   builds and activation separately.
 
+Let the module type system reject structural errors first. Test malformed
+records and declarations through the actual option boundary, including
+unknown fields, wrong types, missing required fields, functions where
+data records are expected and attempts to bypass checks with
+=_module.check = false=. Test semantic checks separately.
+
 Force the exact result under test. For a lazy projection, first list
 its keys, then demand a selected value. Give an inactive contribution
 a throwing payload and verify that an unrelated result still
@@ -60,7 +66,7 @@ source files to Git before running them so that Nix sees those files.
 
 The [[file:../tests/feature-modules.nix][module tests]] supply only the option declarations needed by each
 feature. In particular they omit =pkgs=: listing a requested key must
-succeed even when reading its value would fail. The [[file:../tests/default.nix][publication tests]]
+succeed even when reading its value would fail. The [[file:../tests/publication.nix][publication tests]]
 check selection errors by reading only =class=, before forcing any
 configuration value.
 

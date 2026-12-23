@@ -7,8 +7,7 @@ host:
 # Preserve the feature list as supplied. resolveHostFeatures handles lookup
 # and first-occurrence deduplication when this host is selected.
 # A publication request, not this registration, triggers evaluation.
-helpers.emitRegistration {
-  kind = "host";
+helpers.emitRegistration "hosts" {
   inherit (host) name;
   declaration = host;
 } [ ]

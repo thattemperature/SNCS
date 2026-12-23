@@ -25,8 +25,7 @@ assert
   || throw "Native module '${declaration.name}' must provide at least one target module.";
 # Registration makes these candidates available; only a selected
 # feature's nativeImports request puts one into a host's imports.
-helpers.emitRegistration {
-  kind = "native";
+helpers.emitRegistration "nativeModules" {
   inherit (declaration) name;
   inherit declaration;
 } moduleExports

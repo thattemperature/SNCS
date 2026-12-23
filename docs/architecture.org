@@ -9,24 +9,43 @@ proposed internals, not a second public API.
 
 #+begin_example
   src/
-    default.nix        # Wire the SNCS flake's own exports
+    default.nix        # Import the SNCS modules
     compose.nix        # Export as flakeModules.default for consumers
     options/           # Bootstrap, registration, and publication options
+    types/             # Private declaration and registration schemas
     var/               # Internal attribute paths, prefixes, and constants
     lib/
-      default.nix      # Assemble the library
+      default.nix      # Import library modules
+      exports.nix      # Contribute the base library and derive flake.lib
       constructors/   # Turn public declarations into registrations
       composition/    # Resolve catalogs and imports for a host
       generation/     # Generate modules that run in the target evaluator
   tests/               # Unit contracts and small evaluator fixtures
 #+end_example
 
-- =options/= owns option declarations: types, defaults and
-  descriptions. Separate the SNCS flake's own export options from the
-  options the consumer imports. Treat the mixed =lib= export as one
-  library value, not as a collection of functions to merge
-  independently. Its =types= attribute is data, not a function. The
-  same distinction applies to the result of =mkLib=.
+Keep each =src/= leaf a flake-parts module. Directory entry points
+only list =imports=. Use the standard module arguments (=inputs=,
+=self=, =config=, =lib=) where needed. Do not pass dependencies by
+calling imported files. Private helpers and constants belong to
+=config.sncsInternal.helpers= and =config.sncsInternal.var=, outside
+=flake=.
+
+- =types/= contributes schemas to =config.sncsInternal.types=.
+  Host and feature declarations are closed data records with typed
+  fields. Each registration list fixes its own declaration schema.
+  Check callback types without running them. The consumer owns module
+  generation; a registration cannot supply its own module factory.
+- =options/= declares the exports and private options. The consumer
+  module imports its own option declarations separately.
+- Each constructor contributes a named member through =flake.mkLib=.
+  Its type is ~functionTo (lazyAttrsOf raw)~: the module system passes
+  the same caller-supplied library to every definition and merges the
+  returned sets by name. Each constructor rejects a collision with
+  the supplied library. =lib/exports.nix= contributes that library
+  itself and calls =self.mkLib= with the SNCS pin to define =flake.lib=.
+  This output also uses ~lazyAttrsOf raw~ so functions and data such
+  as =types= coexist. A direct =flake.lib= contribution extends only
+  the default export.
 - =var/= holds the shared data used by option declarations, readers
   and writers: registration and interface option paths, name prefixes,
   supported classes and reserved native roots. Use lists of path
@@ -55,11 +74,27 @@ bundle, capture the provider's inputs at the export site (see the
 [[file:develop.org][provider example]]). The consumer collects the records in its own
 flake-parts evaluation. Keep them separate until duplicate checking;
 flake-parts can already have merged definitions under the same
-=flake.modules.<class>.<key>= entry. A record carries its kind,
-logical name, declaration, source label and, when applicable,
-deferred-module references. An ordinary feature carries a private
-=mkModule= function instead: its routing data is not known yet. A
-bridge shares the feature catalog; a host is a separate definition.
+=flake.modules.<class>.<key>= entry.
+
+Each constructor contributes to one internal list. The consumer
+adapter declares both lists with empty defaults:
+
+- =sncs.registrations.hosts= uses =listOf hostRegistration=.
+- =sncs.registrations.features= uses =listOf featureRegistration=.
+
+Each element contains =name= and =declaration=. The list fixes the
+schema, so a record has no =kind= field. The registration submodule
+reads the source label from =options.name.files= and exposes it as
+read-only =file=. The option's =apply= validates metadata without
+invoking callbacks. Build the host and feature indexes directly from
+these two lists, checking duplicates even without a publication request.
+
+Use the same pattern for the planned =interfaces=, =bridges= and
+=nativeModules= lists. Separate lists do not imply separate lookup
+namespaces.
+
+An ordinary feature registers its declaration only. A bridge shares
+the feature catalog; a host is a separate definition.
 Native registrations are indexed by class and name. Registration alone
 does not enable a feature, import a native module, publish a host or
 invoke a callback.
@@ -90,7 +125,10 @@ separate from individual host selections. The result is a module list
 with host-specific routing information captured in it. It contains no
 computed interface outputs.
 
-For each ordinary feature, call =record.mkModule host.class context=.
+For each ordinary feature, apply the consumer's =mkTargetFeatureModule=
+to the validated declaration and host class. This enforces the same
+checks for direct registrations and constructor output. When assembling
+interfaces, also supply the routing context.
 The context holds the active local names, the full forwarding list and
 the destination user (or =null= outside a bridge). The returned module
 closes over these values. Routing decides which configuration keys
@@ -136,5 +174,5 @@ small =lib.evalModules= fixtures for permission checks, wrappers, lazy
 projections, typed inputs and read-only outputs. Use one real NixOS
 and Home Manager evaluation for embedding and one standalone
 publication with explicit =pkgs=. Build or activation tests are
-separate from those checks. The [[file:../examples/features/equivalent-result.nix][feature sketch]] and [[file:../examples/interfaces/equivalent-result.nix][interface sketch]]
-show generated modules, not working constructors.
+separate from those checks. The [[file:../examples/features/equivalent-result.nix][feature sketch]] shows the registration
+shape; the [[file:../examples/interfaces/equivalent-result.nix][interface sketch]] describes planned behavior.

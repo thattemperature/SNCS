@@ -14,7 +14,9 @@ unused lazy assertion.
 #+begin_example
   mkLib = { lib }: unifiedLib
   generatedModuleName = kind: name: generatedKey
-  emitRegistration = record: moduleExports: flakePartsFragment
+  emitRegistration = category: record: moduleExports: flakePartsFragment
+  validateDeclaration = declarationType: rawDeclaration: checkedDeclaration
+  validateRegistration = checkDeclaration: typedRecord: checkedRecord
   normalizeFeatureDeclaration = rawFeature: feature
   validateFeaturePermissions = blockedRoots: feature: checkedFeature
 #+end_example
@@ -28,23 +30,26 @@ unused lazy assertion.
   interfaces, forwarding modules and native exports. Logical names in
   =requires=, =extends= and =nativeImports= stay unchanged.  The class
   remains the outer key in =flake.modules=.
-- *emitRegistration* returns a flake-parts module attribute set. It
-  emits one uncollapsed registration record and its deferred module
-  exports. Source examples already provide the outer module function,
-  so the constructor must not return another function at that
-  boundary. The input record contains =kind=, =name= and the
-  declaration. For ordinary features also retain =mkModule= on the
-  private record. Preserve the registering module's provenance when
-  collecting the definition. Each export identifies its class, kind,
-  logical name and deferred module. Use the same naming helper for
-  readers and writers. Keep provenance for diagnostics, not as proof
-  of authorization. Hosts, bridges and ordinary features pass =[ ]=
-  for =moduleExports=. A factory is not a deferred module.
-- *normalizeFeatureDeclaration* checks the declaration shape and fills
-  missing dependency and permission lists with =[ ]=. It preserves the
-  callback functions without calling them. In this design, an omitted
-  callback emits no definitions. Unknown fields and invalid list
-  elements are declaration errors, not values to coerce.
+- *emitRegistration* describes the fragment returned by a constructor.
+  Write a singleton list at =sncs.registrations.<category>=. The list
+  determines the schema. The record contains only =name= and
+  =declaration=. Never accept a module factory on a feature record.
+  The list element's =file= is derived from its name definition.
+  Preserve it for diagnostics, not as proof of authorization.
+  For constructors that also export deferred modules, the export
+  descriptor still identifies its class, export kind and logical name.
+  This distinguishes local and forwarding exports of one interface.
+- *validateDeclaration* evaluates a constructor declaration through the
+  same schema used by the registration option. It checks required
+  fields, unknown fields, types and defaults without invoking callbacks.
+- *validateRegistration* forces the fields of one typed list element
+  and checks that its name matches the declaration. The host list
+  passes =lib.id=; the feature list supplies the permission check.
+  Callback bodies remain lazy.
+- *normalizeFeatureDeclaration* is implemented by the option type. It
+  checks declaration fields, fills defaults and preserves callback
+  functions without calling them. Unknown fields and invalid values are
+  type errors at the registration option boundary.
 - *validateFeaturePermissions* checks =requires= and =extends= for
   overlap, supported =specialRequires= names, the =nativeRequires=
   subset rule, and blocked names in both native lists. It never checks
@@ -65,10 +70,8 @@ unused lazy assertion.
   mkNativeModule = { name, nixosModule, homeManagerModule }: flakePartsModule
 #+end_example
 
-- *mkFeature* normalizes the declaration and registers the partially
-  applied function ~mkModule = mkTargetFeatureModule feature~. Host
-  assembly supplies the remaining arguments; the source still returns
-  a flake-parts attribute set.
+- *mkFeature* normalizes and registers the declaration. Only the
+  consumer's assembly code turns it into a guarded target module.
 - *mkInterface* validates the input and output schema shapes and
   registers one contract. An input has a Nix option =type=; an output
   has a =type= and a =value= function of the interface's own
@@ -90,7 +93,7 @@ unused lazy assertion.
 * Metadata resolution
 
 #+begin_example
-  buildCatalog = registrationRecords: catalogs
+  buildCatalog = registrationsByCategory: catalogs
   resolveHostFeatures = catalogs: host: orderedFeatures
   resolveNativeImports = catalogs: class: orderedFeatures: orderedNativeModules
   resolveInterfaceModules = catalogs: class: orderedFeatures: forwardedNames: {
@@ -102,8 +105,8 @@ unused lazy assertion.
   evalStandaloneHome = homeManagerConfiguration: pkgs: orderedModules: homeConfiguration
 #+end_example
 
-- *buildCatalog* checks duplicates before indexing
-  registrations. Report both source labels. Features and bridges share
+- *buildCatalog* indexes each typed list by name. Reject duplicate
+  names and report both source labels. Features and bridges share
   a namespace; hosts and interfaces are separate. Index native modules
   by class and name. Do not use the merged deferred-module exports to
   detect duplicates.
@@ -141,7 +144,7 @@ unused lazy assertion.
 
   #+begin_example
     context = { inherit activeLocalNames forwardedNames user; };
-    nativeModule = record.mkModule host.class context;
+    nativeModule = mkTargetFeatureModule record.declaration host.class context;
   #+end_example
 
   For a bridge, recursively assemble the child with =binding.forward=
@@ -251,8 +254,8 @@ unused lazy assertion.
 
 * Reading the sketches
 
-- The [[file:../examples/features/equivalent-result.nix][feature sketch]] follows =mkFeature= into =mkTargetFeatureModule=
-  and the callback guards.
+- The [[file:../examples/features/equivalent-result.nix][feature sketch]] shows the registration that =mkFeature= emits.
+  The [[file:../src/lib/generation/feature.nix][consumer's generator]] applies the callback guards.
 - The [[file:../examples/interfaces/equivalent-result.nix][interface sketch]] shows local and output-only forwarding modules
   with the same names but different option types.
 - The [[file:../examples/hosts/equivalent-result.nix][host sketch]] registers the host and preserves the feature list;

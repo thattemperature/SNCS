@@ -6,8 +6,7 @@ bridge:
 
 # A bridge occupies the feature namespace but does not yet have a native
 # module to export. The child's host definition may be in another flake.
-helpers.emitRegistration {
-  kind = "bridge";
+helpers.emitRegistration "bridges" {
   inherit (bridge) name;
   declaration = bridge // {
     class = "nixos";

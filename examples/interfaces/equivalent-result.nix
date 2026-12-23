@@ -60,8 +60,7 @@ let
 
 in
 
-helpers.emitRegistration {
-  kind = "interface";
+helpers.emitRegistration "interfaces" {
   inherit (interface) name;
   declaration = interface;
 } (localExports ++ [ forwardingExport ])
