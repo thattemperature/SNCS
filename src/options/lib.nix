@@ -1,22 +1,24 @@
-{ inputs, ... }:
+{ lib, ... }:
 
 let
-  inherit (inputs.nixpkgs) lib;
+
+  libraryType = lib.types.lazyAttrsOf lib.types.raw;
+
 in
+
 {
 
   options.flake = {
 
     mkLib = lib.mkOption {
-      type = with lib.types; functionTo (attrsOf (functionTo raw));
-      default = _: { };
+      type = lib.types.functionTo libraryType;
+      description = "Extend a caller-supplied Nixpkgs library with the SNCS constructors.";
     };
 
     lib = lib.mkOption {
-      type = with lib.types; attrsOf (functionTo raw);
-      default = { };
+      type = libraryType;
+      description = "SNCS authoring library using the pinned Nixpkgs.";
     };
-
   };
 
 }
