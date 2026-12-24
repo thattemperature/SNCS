@@ -49,7 +49,7 @@ let
     kind = "interface";
     inherit (interface) name;
     module = mkLocalInterfaceModule;
-  }) var.classes;
+  }) var.supportedTargetClasses;
 
   forwardingExport = {
     class = "homeManager";

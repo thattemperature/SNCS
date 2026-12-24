@@ -8,10 +8,7 @@
       name = lib.mkOption { type = lib.types.nonEmptyStr; };
 
       class = lib.mkOption {
-        type = lib.types.enum [
-          "nixos"
-          "homeManager"
-        ];
+        type = lib.types.enum config.sncsInternal.var.supportedTargetClasses;
       };
 
       features = lib.mkOption {

@@ -5,6 +5,7 @@
     ./lib
     ./options
     ./types
+    ./var
   ];
 
 }

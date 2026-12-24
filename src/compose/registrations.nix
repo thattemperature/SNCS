@@ -4,9 +4,9 @@ let
 
   inherit (config.sncsInternal.types) hostRegistration featureRegistration;
   inherit (config.sncsInternal.helpers) validateRegistration validateFeaturePermissions;
-  inherit (config.sncsInternal.var) blocked;
+  inherit (config.sncsInternal.var) blockedNativeRoots;
 
-  checkFeature = validateFeaturePermissions blocked;
+  checkFeature = validateFeaturePermissions blockedNativeRoots.common;
 
 in
 

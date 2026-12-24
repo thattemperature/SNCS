@@ -9,7 +9,7 @@ let
   # The class field names match the target callback names in var.
   providedClasses = builtins.filter (
     class: (declaration.${var.targetCallbackNames.${class}} or null) != null
-  ) var.classes;
+  ) var.supportedTargetClasses;
 
   moduleExports = map (class: {
     inherit (declaration) name;
