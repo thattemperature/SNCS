@@ -16,7 +16,7 @@ in
     in
     builtins.seq declaration {
 
-      sncs.registrations.hosts = [
+      sncs.localRegistrations.hosts = [
         {
           inherit (declaration) name;
           inherit declaration;

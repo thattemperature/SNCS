@@ -2,7 +2,7 @@
 
 let
 
-  inherit (config.sncsInternal.helpers) assembleHostModules buildCatalog;
+  inherit (config.sncsInternal.helpers) assembleHostModules;
   inherit (inputs.nixpkgs.lib) nixosSystem;
 
   resolveNixosHost =
@@ -30,7 +30,7 @@ in
   flake.flakeModules.default =
     { config, lib, ... }:
     let
-      catalog = buildCatalog config.sncs.registrations;
+      inherit (config.sncs) catalog;
     in
     {
       # Duplicate registrations are errors even without a publication request.

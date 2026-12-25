@@ -19,7 +19,7 @@ in
     in
     builtins.seq declaration {
 
-      sncs.registrations.features = [
+      sncs.localRegistrations.features = [
         {
           inherit (declaration) name;
           inherit declaration;
