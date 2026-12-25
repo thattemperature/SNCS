@@ -1,8 +1,8 @@
-{ inputs, self, ... }:
-
 {
 
-  imports = [ ];
+  imports = [
+    ./exports.nix
+    ./constructors
+  ];
 
-  flake.lib = self.mkLib { inherit (inputs.nixpkgs) lib; };
 }
