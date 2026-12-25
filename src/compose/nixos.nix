@@ -33,8 +33,22 @@ in
       inherit (config.sncs) catalog;
     in
     {
+
+      options.sncs.nixosConfigurations = lib.mkOption {
+        type = lib.types.attrsOf (
+          lib.types.submodule {
+            options.host = lib.mkOption {
+              type = lib.types.nonEmptyStr;
+              description = "Registered NixOS host to publish.";
+            };
+          }
+        );
+        default = { };
+        description = "NixOS publications keyed by flake output name.";
+      };
+
       # Duplicate registrations are errors even without a publication request.
-      flake.nixosConfigurations = builtins.seq catalog (
+      config.flake.nixosConfigurations = builtins.seq catalog (
         lib.mapAttrs (publish catalog) config.sncs.nixosConfigurations
       );
     };
