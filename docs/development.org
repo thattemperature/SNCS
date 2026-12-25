@@ -1,6 +1,6 @@
 #+TITLE: Developing SNCS
 
-Start with the behavior in [[file:develop.org][develop.org]]. Use [[file:architecture.org][architecture.org]] to decide
+Start with the behavior in [[file:design.org][design.org]]. Use [[file:architecture.org][architecture.org]] to decide
 where it belongs and [[file:helpers.org][helpers.org]] for internal contracts. If an example
 or a sketch disagrees with the public contract, resolve the
 disagreement before coding. A sketch is not a test oracle.
@@ -32,6 +32,12 @@ registration, feature selection and native evaluation so a reader can
 see when each check runs. Introduce a helper when it makes that flow
 clearer. Explain deliberate strictness or laziness at the call site.
 
+Keep directory entry points under =src/= to =imports= lists. Write each
+leaf as a flake-parts module with standard arguments. Keep options next
+to the logic that uses them. Use =let= for shared dependencies and
+define independent exports directly. Keep public examples importable
+as ordinary modules and identify any missing local files in comments.
+
 * Choose the smallest real evaluator
 
 - Test catalog lookup, duplicate detection and ordering with pure Nix.
@@ -59,10 +65,28 @@ test. Avoid forcing an entire system configuration.
 
 * Running the tests
 
-From the repository root, run =bash tests/run.sh=. To inspect one
-result, run =nix eval --impure --json --file tests/default.nix
-laptop=. The tests use the local flake and its locked inputs. Add new
-source files to Git before running them so that Nix sees those files.
+The tests use the local flake and its locked inputs. Add new source
+files to Git so Nix can see them. From the repository root:
+
+#+begin_src sh
+  # Inspect one positive case, then run the complete suite.
+  nix eval --impure --json --file tests/default.nix laptop
+  bash tests/run.sh
+#+end_src
+
+Add a named case to the relevant test module. Import new modules in
+[[file:../tests/suite.nix][suite.nix]]. Register each case once in [[file:../tests/run.sh][run.sh]]: =check= expects
+the JSON value =true=; =reject= expects an evaluation error containing
+the specified diagnostic and any additional labels. The runner compares
+executed names with declared names and reports omissions or repeats.
+Running =nix flake check= alone does not run this suite.
+
+* Current coverage
+
+The [[file:../tests/authoring.nix][authoring tests]] exercise library merging and isolated modules. The
+[[file:../tests/registrations.nix][registration tests]] check defaults, labels, namespaces and malformed
+records. The [[file:../tests/providers.nix][provider tests]] use separate flake-parts evaluations to
+check input ownership, explicit selection and local-only exports.
 
 The [[file:../tests/feature-modules.nix][module tests]] supply only the option declarations needed by each
 feature. In particular they omit =pkgs=: listing a requested key must
@@ -77,3 +101,43 @@ bridge and interface providers. The test uses a separate host
 declaration rather than silently ignoring unsupported features. The
 derivation test adds a container boot fixture and evaluates the system
 derivation path; it does not build or activate the system.
+
+* Acceptance cases for planned work
+
+Add these cases as each behavior becomes available. They describe gaps
+in the current suite.
+
+** Interfaces and native imports
+
+- Check empty defaults for all six lists and reject invalid names,
+  overlapping requirements and contributions, and unknown requirements.
+  Allow a feature and an interface to share a name.
+- Demand an omitted string input, then try an omitted list and attribute
+  set. Expect an error only for the string. Test unused inputs, wrong
+  input and output types, and an attempted =mkForce= on an output.
+- Reject undeclared destinations. Ignore inactive and unknown declared
+  destinations without forcing their payloads. Test nested wrappers in
+  contributions as well as native fragments, including =mkIf false=.
+- Exercise a declaration cycle whose demanded values do not recurse.
+  Check key collisions even when the callback ignores its argument.
+- Register a native module in a provider and request it twice. Verify
+  one import, no implicit permissions and the provider's dependency with
+  a missing or competing consumer input. Test missing target variants,
+  same-class duplicates with both source labels and disjoint classes.
+
+** Home Manager and bridges
+
+- Publish different hosts under the same output key in both classes.
+  Reject missing standalone =pkgs=, unknown hosts and class mismatches.
+  Check that embedding alone creates no standalone output.
+- Check matching and conflicting home identity settings. Reject bridge
+  name collisions and two bridges targeting one user on one parent.
+- Forward an output with a nested read-only default and an =apply= that
+  appends a suffix. Check the default, exactly one suffix on both sides,
+  and rejection of child overrides.
+- Embed two homes with different routes for one interface. Reject local
+  contributions only in the receiving home. Remove its last requirement:
+  the parent still activates the interface, the child omits it, and the
+  forwarded name still rejects contributions.
+- Exercise Syncthing separately on NixOS and in an embedded home.
+  Forwarding paths to the home must not enable the system service.

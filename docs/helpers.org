@@ -1,120 +1,116 @@
-#+TITLE: SNCS helper function contracts
+#+TITLE: SNCS helper contracts
 
-See [[file:architecture.org][implementation structure]] for the evaluation boundaries.
+See [[file:design.org][design.org]] for the public rules and [[file:architecture.org][architecture.org]] for the
+order of evaluation. Signatures are pseudo-Nix: each colon introduces
+another argument or the final result. Braces group named fields. Only
+constructors are public. A check returns the checked value so callers
+can make validation a dependency of the result.
 
-Signatures use pseudo-Nix: each name before a colon is one argument;
-the final name describes the result. Braces group named arguments.
-These are contracts, not executable definitions. Unless marked public,
-a helper is private to SNCS. A check returns its checked value so that
-the caller can make validation part of the result rather than leave an
-unused lazy assertion.
-
-* Library and registration
+* Current constructors
 
 #+begin_example
-  mkLib = { lib }: unifiedLib
-  generatedModuleName = kind: name: generatedKey
-  emitRegistration = category: record: moduleExports: flakePartsFragment
+  mkHost = { name, class, features }: flakePartsFragment
+  mkFeature = { name, specialRequires, nativeRequires, nativeWrites,
+                commonModule, nixosModule, homeManagerModule }: flakePartsFragment
+#+end_example
+
+Both constructors live in =inputs.sncs.lib=. After validation each
+contributes one record with =name= and =declaration= to its own list
+under =sncs.localRegistrations=. See the [[file:../examples/hosts/equivalent-result.nix][host]] and [[file:../examples/features/equivalent-result.nix][feature]] sketches.
+The registration schema supplies =file=. No constructor generates a
+native feature module or publishes a host.
+
+* Current private helpers
+
+** Types and validation
+
+#+begin_example
+  recordType = schema: optionType
   validateDeclaration = declarationType: rawDeclaration: checkedDeclaration
   validateRegistration = checkDeclaration: typedRecord: checkedRecord
-  normalizeFeatureDeclaration = rawFeature: feature
   validateFeaturePermissions = blockedRoots: feature: checkedFeature
 #+end_example
 
-- *mkLib* (public flake output) adds the public SNCS constructors to
-  the supplied Nixpkgs library without copying its source. Reject
-  constructor name collisions. The default =flake.lib= calls it with
-  SNCS's pin; authors can pass a different library. Neither form
-  changes the target evaluator's =requires.lib=.
-- *generatedModuleName* uses the prefixes in =var/= to separate local
-  interfaces, forwarding modules and native exports. Logical names in
-  =requires=, =extends= and =nativeImports= stay unchanged.  The class
-  remains the outer key in =flake.modules=.
-- *emitRegistration* describes the fragment returned by a constructor.
-  Write a singleton list at =sncs.registrations.<category>=. The list
-  determines the schema. The record contains only =name= and
-  =declaration=. Never accept a module factory on a feature record.
-  The list element's =file= is derived from its name definition.
-  Preserve it for diagnostics, not as proof of authorization.
-  For constructors that also export deferred modules, the export
-  descriptor still identifies its class, export kind and logical name.
-  This distinguishes local and forwarding exports of one interface.
-- *validateDeclaration* evaluates a constructor declaration through the
-  same schema used by the registration option. It checks required
-  fields, unknown fields, types and defaults without invoking callbacks.
-- *validateRegistration* forces the fields of one typed list element
-  and checks that its name matches the declaration. The host list
-  passes =lib.id=; the feature list supplies the permission check.
-  Callback bodies remain lazy.
-- *normalizeFeatureDeclaration* is implemented by the option type. It
-  checks declaration fields, fills defaults and preserves callback
-  functions without calling them. Unknown fields and invalid values are
-  type errors at the registration option boundary.
-- *validateFeaturePermissions* checks =requires= and =extends= for
-  overlap, supported =specialRequires= names, the =nativeRequires=
-  subset rule, and blocked names in both native lists. It never checks
-  option availability. Validate class-independent rules during
-  metadata collection. Apply the target-specific part of the blocklist
-  when the selected feature's class is known, still before native
-  evaluation.
+- [[file:../src/types/record.nix][recordType]] admits attribute sets without =_module=. It delegates
+  merging and suboption discovery to the underlying submodule schema.
+- [[file:../src/lib/composition/validation.nix][validateDeclaration]] merges one definition through the declaration
+  type. It forces the normalized fields, including defaults, without
+  calling functions. The [[file:../src/types/function.nix][callback type]] keeps a single function intact
+  so the generated module can inspect the original fragment.
+- *validateRegistration* checks a typed record, applies the supplied
+  declaration check with source context and compares both names. The
+  host list passes =lib.id=; the feature list checks common permissions.
+- *validateFeaturePermissions* rejects reads missing from the write list
+  and writes intersecting the supplied blocked roots. The [[file:../src/types/feature.nix][feature type]]
+  restricts special argument names. Neither checks target option availability.
 
-* Public constructors
+** Composition and generation
+
+#+begin_example
+  buildCatalog = registrations: { host, feature }
+  resolveHostFeatures = catalog: host: orderedFeatureRecords
+  assembleHostModules = catalog: host: orderedModules
+  mkTargetFeatureModule = feature: class: nativeModule
+#+end_example
+
+- [[file:../src/lib/composition/catalog.nix][buildCatalog]] indexes the combined lists by name. Reject duplicates
+  within an index and report both source labels.
+- [[file:../src/lib/composition/resolve-host-features.nix][resolveHostFeatures]] looks up the first occurrence of each requested
+  feature in host order. A missing name identifies the requesting host.
+- [[file:../src/lib/composition/assemble-host-modules.nix][assembleHostModules]] checks the selected declarations against the
+  host class, generates the functions and attaches their source labels.
+- [[file:../src/lib/generation/feature.nix][mkTargetFeatureModule]] produces a native module function. The target
+  supplies the evaluator arguments. The module constructs =requires=,
+  checks the common and selected target fragments separately and
+  combines them with =lib.mkMerge=.
+
+The [[file:../src/compose/nixos.nix][NixOS publisher]] keeps two functions local to its module:
+
+#+begin_example
+  resolveNixosHost = catalog: output: name: hostDeclaration
+  publish = catalog: output: request: nixosConfiguration
+#+end_example
+
+The first resolves the name and class. The second passes the assembled
+modules to =nixosSystem=. The output key supplies context for errors.
+
+* Planned constructors and extensions
+
+The remaining signatures describe proposed additions and changes to
+the current API. The =mkHost= signature stays the same.
 
 #+begin_example
   mkFeature = { name, requires, extends, specialRequires, nativeImports,
                 nativeRequires, nativeWrites, commonModule, nixosModule,
-                homeManagerModule, extendModule }: flakePartsModule
-  mkInterface = { name, inputs, outputs }: flakePartsModule
-  mkHost = { name, class, features }: flakePartsModule
-  mkBridge = { name, host, user, forward }: flakePartsModule
-  mkNativeModule = { name, nixosModule, homeManagerModule }: flakePartsModule
+                homeManagerModule, extendModule }: flakePartsFragment
+  mkInterface = { name, inputs, outputs }: flakePartsFragment
+  mkBridge = { name, host, user, forward }: flakePartsFragment
+  mkNativeModule = { name, nixosModule, homeManagerModule }: flakePartsFragment
 #+end_example
 
-- *mkFeature* normalizes and registers the declaration. Only the
-  consumer's assembly code turns it into a guarded target module.
-- *mkInterface* validates the input and output schema shapes and
-  registers one contract. An input has a Nix option =type=; an output
-  has a =type= and a =value= function of the interface's own
-  inputs. It emits the two local class variants and the Home Manager
-  output-only variant. It does not evaluate the input or output
-  values.
-- *mkHost* registers a named class and ordered feature list. It
-  accepts no raw modules, =system=, or =standalone= field. It neither
-  builds nor publishes a configuration.
-- *mkBridge* registers a NixOS-only selectable name in the feature
-  catalog. Its parent requirements are the =forward= names. Its =host=
-  is a Home Manager definition name and =user= is the destination
-  account. It neither resolves those names nor installs a module yet.
-- *mkNativeModule* requires at least one of the target module fields.
-  It registers each supplied module under the same logical name for
-  its class. It grants no permissions and imports nothing into any
-  host.
+- *mkFeature* adds the interface lists, native imports and contribution
+  callback. Check the disjointness of =requires= and =extends= on both
+  local and imported declarations.
+- [[file:../examples/interfaces/equivalent-result.nix][mkInterface]] registers the typed fields and output functions in
+  =interfaces=. It does not choose the local or forwarded variant.
+- [[file:../examples/bridges/equivalent-result.nix][mkBridge]] registers a binding in =bridges=. Index it alongside
+  features; interpret =forward= as requirements on the NixOS parent.
+- [[file:../examples/native-modules/equivalent-result.nix][mkNativeModule]] registers a declaration in =nativeModules=. Require
+  at least one target module. Index each supplied variant by class and
+  name. Keep module bodies lazy when validating the record.
 
-* Metadata resolution
+* Planned host assembly
 
 #+begin_example
-  buildCatalog = registrationsByCategory: catalogs
-  resolveHostFeatures = catalogs: host: orderedFeatures
-  resolveNativeImports = catalogs: class: orderedFeatures: orderedNativeModules
-  resolveInterfaceModules = catalogs: class: orderedFeatures: forwardedNames: {
+  resolveNativeImports = catalog: class: orderedFeatures: orderedNativeModules
+  resolveInterfaceModules = catalog: class: orderedFeatures: forwardedNames: {
     modules; activeLocalNames;
   }
-  resolveHostBridges = catalogs: nixosHost: orderedFeatures: bridgeBindings
-  assembleHostModules = catalogs: evaluatorModules: { host, forwardedNames, user }: orderedModules
-  evalNixosHost = nixosSystem: orderedModules: nixosConfiguration
+  resolveHostBridges = catalog: nixosHost: orderedFeatures: bridgeBindings
+  assembleHostModules = catalog: evaluatorModules: { host, forwardedNames, user }: orderedModules
   evalStandaloneHome = homeManagerConfiguration: pkgs: orderedModules: homeConfiguration
 #+end_example
 
-- *buildCatalog* indexes each typed list by name. Reject duplicate
-  names and report both source labels. Features and bridges share
-  a namespace; hosts and interfaces are separate. Index native modules
-  by class and name. Do not use the merged deferred-module exports to
-  detect duplicates.
-- *resolveHostFeatures* looks up only the names the host
-  selects. Preserve first occurrence, report missing names with the
-  host, and apply class-specific declaration checks. Reject selecting
-  a NixOS-only bridge on a Home Manager host. Never select a provider
-  implicitly.
 - *resolveNativeImports* collects requests in selected feature order,
   preserves the order within each request list, and keeps the first
   occurrence of each name. Resolve only registered native modules for
@@ -123,9 +119,9 @@ unused lazy assertion.
 - *resolveInterfaceModules* collects =requires= from the selected
   records, including a bridge's =forward= names on its parent. Report
   an unknown requirement with its requester and target. Ignore
-  =extends= here. For each distinct requirement, select the local
+  =extends= here. For each distinct requirement, generate the local
   module for =class= unless the home receives it via =forwardedNames=;
-  in that case select only the forwarding variant. A forwarded name
+  in that case generate only the forwarding variant. A forwarded name
   absent from the child's requirements selects neither variant. Return
   the modules and the names of the local interfaces. Leave the full
   =forwardedNames= list intact for =routeInterfaceContributions=.
@@ -136,11 +132,11 @@ unused lazy assertion.
   emission. Each binding carries =childHost=, the resolved host
   definition, along with =user= and the full =forward= list. Do not
   read account data from target =config= here.
-- *assembleHostModules* starts with =forwardedNames = [ ]= and =user =
-  null= for a top-level host. Resolve native imports and interface
-  modules first. Keep the full forwarding list even when only some
-  names are required. Emit ordinary features and bridges in selection
-  order. For an ordinary feature, use:
+- *assembleHostModules* initially takes an empty forwarding list and a
+  null user. Resolve native imports and interface modules first. Retain
+  the full forwarding list for write checks. Emit ordinary features and
+  bridges in selection order. Reject a bridge on a Home Manager host.
+  For an ordinary feature, use:
 
   #+begin_example
     context = { inherit activeLocalNames forwardedNames user; };
@@ -152,23 +148,22 @@ unused lazy assertion.
   Home Manager NixOS integration from =evaluatorModules= once per
   parent with bridges. Never evaluate callbacks or target option
   values to decide imports.
-- *evalNixosHost* calls =nixosSystem= with the modules assembled for
-  =sncs.nixosConfigurations.<name>= and returns its configuration.
-  Machine features can set =nixpkgs.hostPlatform= without a legacy
-  =system= argument.
 - *evalStandaloneHome* invokes =homeManagerConfiguration= with the
   assembled list and =sncs.homeConfigurations.<name>.pkgs=. It returns
   the standalone evaluator's configuration. Embedding does not call
   it.
 
-* Target module generation and guards
+* Planned module generation
+
+The proposed generator adds a routing context. Some operations below
+are currently local expressions in the native feature generator.
 
 #+begin_example
   mkTargetFeatureModule = feature: class: context: deferredNativeModule
   buildRequires = feature: { config, options, interfaceOutputs, targetArguments }: requires
   projectNativeReads = names: options: config: lazyNativeProjection
   mapFragmentBodies = transform: fragment: checkedOrRewrittenFragment
-  checkNativeFragment = feature: blockedRoots: fragment: checkedFragment
+  checkNativeFragment = feature: fragment: checkedFragment
   routeInterfaceContributions = feature: context: fragment: configFragment
 #+end_example
 
@@ -192,8 +187,8 @@ unused lazy assertion.
   top-level keys in the target =options= tree. A namespace may group
   nested options and need not itself be a leaf option. Project the
   corresponding values from =config= lazily, without consulting
-  =isDefined=. An absent key is omitted; a present but undefined value
-  fails normally when demanded. An =or= fallback only handles absence.
+  =isDefined=. Omit absent keys and let the option type handle missing
+  definitions for present keys.
 - *mapFragmentBodies* walks only whole-fragment wrappers. For
   =mkMerge=, map over =contents=; for =mkIf= and =mkOverride=, recurse
   into =content=. Preserve conditions and priorities without forcing
@@ -203,12 +198,9 @@ unused lazy assertion.
   the actual definition. Using =lib.modules.mapDefinitionValue= alone
   would also preserve =mkBefore= and =mkDefinition=, which cannot wrap
   a whole configuration.
-- *checkNativeFragment* checks every emitted root against
-  =nativeWrites= and the target blocklist. The callback returns
-  definitions only, not =imports=, =options= or an arbitrary
-  module. Return accepted bodies unchanged. Do not discard an actual
-  write to an unknown option; the native module evaluator must still
-  see it.
+- *checkNativeFragment* checks emitted roots against the already
+  validated =nativeWrites=. Pass accepted bodies through unchanged so
+  the native evaluator can diagnose unknown options.
 - *routeInterfaceContributions* checks each body's interface keys.
   Reject any name outside =extends=, then reject any name in the full
   forwarding list before filtering. Report the feature, destination
@@ -217,7 +209,7 @@ unused lazy assertion.
   dropped values or emit the input path if nothing remains. Preserve
   supported wrappers around routed bodies.
 
-* Interface and bridge generation
+** Interfaces and bridges
 
 #+begin_example
   mkInterfaceInputOptions = inputDeclarations: inputOptions
@@ -227,14 +219,11 @@ unused lazy assertion.
   mkBridgeModule = bridgeBinding: childModules: trustedNixosModule
 #+end_example
 
-- *mkInterfaceInputOptions* declares the input types without implicit
-  defaults. Multiple contributors merge through their native option
-  type; unused inputs need not be defined.
-- *mkInterfaceOutputOptions* declares each type with =readOnly = true=
-  and one framework-owned definition, supplied lazily by calling
-  =valueFor= on the output name. The sketch uses the option default as
-  that definition; it does not add a second config assignment. Only
-  local modules use this helper.
+- *mkInterfaceInputOptions* declares each input type without an SNCS
+  default or presence check. Preserve the type's native =emptyValue=.
+- *mkInterfaceOutputOptions* declares each output read-only with one
+  lazy default supplied by =valueFor= on the output name. Do not add a
+  second definition. Only local modules use this helper.
 - *mkLocalInterfaceModule* declares inputs and outputs at the
   interface's private paths. Its value supplier applies each output
   function to this interface's own merged input record. There is no
@@ -251,19 +240,3 @@ unused lazy assertion.
   trusted SNCS wiring, not a feature callback authorized to write
   =home-manager=. The child modules already capture per-user routing;
   do not install it as a global Home Manager argument.
-
-* Reading the sketches
-
-- The [[file:../examples/features/equivalent-result.nix][feature sketch]] shows the registration that =mkFeature= emits.
-  The [[file:../src/lib/generation/feature.nix][consumer's generator]] applies the callback guards.
-- The [[file:../examples/interfaces/equivalent-result.nix][interface sketch]] shows local and output-only forwarding modules
-  with the same names but different option types.
-- The [[file:../examples/hosts/equivalent-result.nix][host sketch]] registers the host and preserves the feature list;
-  publication is separate.
-- The [[file:../examples/bridges/equivalent-result.nix][bridge sketch]] registers a selectable feature and shows how the
-  resolver later turns it into a NixOS module.
-- The [[file:../examples/native-modules/equivalent-result.nix][native-module sketch]] registers the supplied target variants
-  without activating them.
-
-The sketches accept private helper dependencies explicitly. The public
-authoring shape is shown in the =source-*.nix= files.

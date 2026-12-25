@@ -1,139 +1,121 @@
 #+TITLE: SNCS implementation structure
 
-This is an implementation design for the behavior in [[file:develop.org][develop.org]].
+See [[file:design.org][design.org]] for the public API, [[file:helpers.org][helpers.org]] for signatures and
+[[file:development.org][development.org]] for the test workflow.
 
-The [[file:helpers.org][helper contracts]] and the equivalent-result sketches describe
-proposed internals, not a second public API.
+* Two flake-parts evaluations
 
-* Source layout
+SNCS builds its own library and exports an adapter. A participating
+flake imports that adapter and evaluates its own source modules. Both
+layers use flake-parts, but each has its own =config= and =inputs=.
 
 #+begin_example
   src/
-    default.nix        # Import the SNCS modules
-    compose.nix        # Export as flakeModules.default for consumers
-    options/           # Bootstrap, registration, and publication options
-    types/             # Private declaration and registration schemas
-    var/               # Internal attribute paths, prefixes, and constants
+    default.nix       # Imports only
+    options/          # flake.lib and private sncsInternal options
+    types/            # Declaration and registration schemas
+    var/              # Target classes and blocked native roots
     lib/
-      default.nix      # Import library modules
-      exports.nix      # Contribute the base library and derive flake.lib
-      constructors/   # Turn public declarations into registrations
-      composition/    # Resolve catalogs and imports for a host
-      generation/     # Generate modules that run in the target evaluator
-  tests/               # Unit contracts and small evaluator fixtures
+      exports.nix     # Contribute the pinned Nixpkgs library
+      constructors/   # Contribute mkHost and mkFeature to flake.lib
+      composition/    # Validate, index, select and assemble
+      generation/     # Generate guarded native modules
+    compose/          # Contribute to flake.flakeModules.default
+      exports.nix
+      registrations.nix
+      catalog.nix
+      nixos.nix
 #+end_example
 
-Keep each =src/= leaf a flake-parts module. Directory entry points
-only list =imports=. Use the standard module arguments (=inputs=,
-=self=, =config=, =lib=) where needed. Do not pass dependencies by
-calling imported files. Private helpers and constants belong to
-=config.sncsInternal.helpers= and =config.sncsInternal.var=, outside
-=flake=.
+In SNCS, =config.sncsInternal= holds =types=, =var= and =helpers=.
+The exported adapter captures these private dependencies and the
+pinned evaluator. Its inner module receives the participating flake's
+configuration. The participating flake needs no =sncsInternal= options.
 
-- =types/= contributes schemas to =config.sncsInternal.types=.
-  Host and feature declarations are closed data records with typed
-  fields. Each registration list fixes its own declaration schema.
-  Check callback types without running them. The consumer owns module
-  generation; a registration cannot supply its own module factory.
-- =options/= declares the exports and private options. The consumer
-  module imports its own option declarations separately.
-- Each constructor contributes a named member through =flake.mkLib=.
-  Its type is ~functionTo (lazyAttrsOf raw)~: the module system passes
-  the same caller-supplied library to every definition and merges the
-  returned sets by name. Each constructor rejects a collision with
-  the supplied library. =lib/exports.nix= contributes that library
-  itself and calls =self.mkLib= with the SNCS pin to define =flake.lib=.
-  This output also uses ~lazyAttrsOf raw~ so functions and data such
-  as =types= coexist. A direct =flake.lib= contribution extends only
-  the default export.
-- =var/= holds the shared data used by option declarations, readers
-  and writers: registration and interface option paths, name prefixes,
-  supported classes and reserved native roots. Use lists of path
-  segments, especially for names containing dots. Keep these
-  internal. Standard flake output names are not user settings.
-- =lib/= owns the public constructors and private helpers. Group
-  related helpers, such as the two fragment guards or the two
-  interface variants, in one file until there is a reason to split
-  them. Reuse primitives like =lib.unique= and =lib.setAttrByPath=
-  instead of adding wrappers that express no SNCS rule.
-- =compose.nix= imports the consumer option declarations and
-  =inputs.flake-parts.flakeModules.modules= into the consumer's
-  evaluation. Capture that import from SNCS's own inputs when
-  exporting the adapter. It declares =flake.modules= as a collection
-  of deferred modules. Without it, even two distinct keys from
-  separate sources conflict. The adapter reads registrations and
-  publication requests, calls private helpers and defines flake
-  outputs.
+The type of =flake.lib= is ~lazyAttrsOf raw~. Independent definitions
+contribute functions and data by name. Two surviving definitions of
+one member conflict on access; enumeration need not force that member.
 
-* Evaluation boundaries
+Each module under =compose/= owns its options and the definitions that
+use them. [[file:../src/compose/exports.nix][exports.nix]] enables flake-parts module exports. It currently
+also imports =flake-parts.flakeModules.modules= into the consumer.
+This makes =flake.modules= available, but SNCS neither distributes nor
+looks up registrations there. The adapter and the registration data
+have separate roles: import the adapter once and select providers by
+their =sncs= outputs.
 
-** Register in flake-parts
+* From source to catalog
 
-Each source module returns a registration fragment. When publishing a
-bundle, capture the provider's inputs at the export site (see the
-[[file:develop.org][provider example]]). The consumer collects the records in its own
-flake-parts evaluation. Keep them separate until duplicate checking;
-flake-parts can already have merged definitions under the same
-=flake.modules.<class>.<key>= entry.
+#+begin_example
+  local source modules -> sncs.localRegistrations -> flake.sncs
+                                    |
+                                    v
+  sncs.providers ----------> sncs.registrations -> sncs.catalog
+#+end_example
 
-Each constructor contributes to one internal list. The consumer
-adapter declares both lists with empty defaults:
+[[file:../src/compose/registrations.nix][registrations.nix]] exports only the local record. Each source module
+runs in its own flake, so a callback can close over that provider's
+inputs. Passing the resulting records to another flake does not
+re-evaluate source modules with the recipient's inputs.
 
-- =sncs.registrations.hosts= uses =listOf hostRegistration=.
-- =sncs.registrations.features= uses =listOf featureRegistration=.
+[[file:../src/types/registration.nix][registrationOptions]] gives both local and imported records the same
+category lists, defaults and validation. The list determines the
+schema. Local records derive their read-only =file= label from
+=options.name.files=. Imported records already carry that label.
+Recomputing it would lose the original location and define a read-only
+field twice.
 
-Each element contains =name= and =declaration=. The list fixes the
-schema, so a record has no =kind= field. The registration submodule
-reads the source label from =options.name.files= and exposes it as
-read-only =file=. The option's =apply= validates metadata without
-invoking callbacks. Build the host and feature indexes directly from
-these two lists, checking duplicates even without a publication request.
+The constructor checks the declaration; list elements also go through
+the schema and semantic checks so direct records and providers follow
+the same rules. These include common permission checks on unselected
+features. List =apply= maps the validator lazily. Reading an exported
+record checks it without requiring a catalog or invoking its callbacks.
 
-Use the same pattern for the planned =interfaces=, =bridges= and
-=nativeModules= lists. Separate lists do not imply separate lookup
-namespaces.
+The read-only combined lists keep local entries first, then providers
+in the specified order. [[file:../src/compose/catalog.nix][catalog.nix]] derives one read-only catalog from
+these lists. A strict fold detects a repeated name while both source
+labels are available. Converting the list directly to a set would lose
+one of them. Demanding the catalog checks both indexes, even if only
+one is used. The combined lists and catalog stay in the consumer.
 
-An ordinary feature registers its declaration only. A bridge shares
-the feature catalog; a host is a separate definition.
-Native registrations are indexed by class and name. Registration alone
-does not enable a feature, import a native module, publish a host or
-invoke a callback.
+* NixOS publication
 
-** Select configurations for publication
+[[file:../src/compose/nixos.nix][nixos.nix]] declares the request option and maps it to the output set.
+Demanding the set forces the catalog even for zero requests. Reading
+only the provider export does not perform this duplicate check.
 
-Declare two option sets in =options/=, both empty by default.
-=compose.nix= resolves each request against the host catalog:
+For each demanded output, the publisher resolves the host and checks
+its class. [[file:../src/lib/composition/assemble-host-modules.nix][Assembly]] looks up features in first-occurrence order,
+checks the selected declarations against the class-specific roots and
+generates module functions. It forces this list before wrapping each
+module with =lib.setDefaultModuleLocation=. Forcing just the wrappers
+would leave their imports lazy and delay selection errors.
 
-- =sncs.nixosConfigurations.<name>= takes =host= of class =nixos= and
-  publishes =flake.nixosConfigurations.<name>=.
-- =sncs.homeConfigurations.<name>= takes =host= of class =homeManager=
-  and an explicit =pkgs=. It publishes
-  =flake.homeConfigurations.<name>=.
+The publisher then calls =nixosSystem=. Inside that evaluation, the
+[[file:../src/lib/generation/feature.nix][generated module]] determines available read keys from =options= and
+projects values lazily from =config=. It forces the outer argument set
+so collisions surface even if a callback ignores its argument. It checks
+the returned fragments and passes them to the native module system for
+merging and type checking. Never derive imports from target values.
 
-The key names the output; =host= names the registered definition.
-Reject unknown hosts and class mismatches before assembling modules.
-Embedding a home does not create a publication request.
+* Planned extensions
 
-** Resolve imports from metadata
+Use the same registration path for =interfaces=, =bridges= and
+=nativeModules=. Keep the category when indexing bridge and feature
+records together. Native records carry trusted module values indexed
+by class and name. Assembly selects those values directly and generates
+feature, interface and bridge modules in the consumer. No provider
+supplies a factory for an ordinary feature.
 
-For each requested publication, resolve the host, its selected
-features, bridges, interface requirements and native imports. Carry
-the selected features as a list; lookup can use an attribute set, but
-iterating that set would lose list order. Deduplicate feature and
-native import requests by first occurrence. Keep the validated catalog
-separate from individual host selections. The result is a module list
-with host-specific routing information captured in it. It contains no
-computed interface outputs.
+** Resolve routing before evaluation
 
-For each ordinary feature, apply the consumer's =mkTargetFeatureModule=
-to the validated declaration and host class. This enforces the same
-checks for direct registrations and constructor output. When assembling
-interfaces, also supply the routing context.
-The context holds the active local names, the full forwarding list and
-the destination user (or =null= outside a bridge). The returned module
-closes over these values. Routing decides which configuration keys
-exist; getting the context from =config._module.args= would require
-those keys to be known already. There is no context module.
+Resolve requested native modules in first-occurrence order. Collect
+interface requirements from selected features and parent bridges.
+For each required interface, generate either a local module or a
+forwarding module. Capture active local names, all forwarded names
+and the destination user in each feature module. These names determine
+which configuration keys exist. Looking them up via =_module.args=
+can make the definition of those keys depend on itself.
 
 When a selected bridge resolves its child, assemble the home in the
 same way, with that user's forwarding context. Add the trusted Home
@@ -149,30 +131,15 @@ the selected child features' =requires=. Keep the full =forward= list
 in the routing context to reject local contributions even to unread
 interfaces. Module selection never depends on which values are forced.
 
-** Evaluate values in the target
+** Evaluate homes and forward values
 
-Pass the assembled list to NixOS or standalone Home Manager. For an
-embedded home, install the child modules under the selected account
-and use the parent's package set. The native targets supply their own
-=lib=, =pkgs=, =options= and =config=. Feature code sees only its
-assembled =requires= argument. SNCS feature callbacks do not receive
-=osConfig=; the framework's forwarding module reads it internally.
+The Home Manager publisher will own its own requests and use the
+shared catalog. Standalone evaluation takes an explicit package set.
+Embedded modules instead use the parent's package set and the child's
+own =config= and =options=. Only the forwarding module needs =osConfig=;
+feature callbacks see the usual filtered argument.
 
-Evaluate an interface's declared output type only at its source. A
-forwarding module exposes the final parent value through a read-only
-raw option in the child. It never replays the parent's definitions.
-
-Never compute import lists from target =config= or =options=. Types,
-priorities, merging and value recursion remain Nix's responsibility.
-No separate value-evaluation phase or dependency DAG is required.
-
-* Verification boundaries
-
-Test metadata resolution without a native evaluator: duplicates,
-unknown names, first-occurrence order and repeated bridge users. Use
-small =lib.evalModules= fixtures for permission checks, wrappers, lazy
-projections, typed inputs and read-only outputs. Use one real NixOS
-and Home Manager evaluation for embedding and one standalone
-publication with explicit =pkgs=. Build or activation tests are
-separate from those checks. The [[file:../examples/features/equivalent-result.nix][feature sketch]] shows the registration
-shape; the [[file:../examples/interfaces/equivalent-result.nix][interface sketch]] describes planned behavior.
+The parent checks each output against its declared type. Repeating that
+merge in the child could apply a transformation twice or redefine a
+read-only default. The [[file:helpers.org][forwarding helper]] exposes the parent's final
+value through a read-only raw option with no child inputs.
