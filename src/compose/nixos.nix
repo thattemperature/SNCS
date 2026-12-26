@@ -2,6 +2,7 @@
 
 let
 
+  inherit (config.sncsInternal) types;
   inherit (config.sncsInternal.helpers) assembleHostModules;
   inherit (inputs.nixpkgs.lib) nixosSystem;
 
@@ -38,7 +39,7 @@ in
         type = lib.types.attrsOf (
           lib.types.submodule {
             options.host = lib.mkOption {
-              type = lib.types.nonEmptyStr;
+              type = types.name;
               description = "Registered NixOS host to publish.";
             };
           }

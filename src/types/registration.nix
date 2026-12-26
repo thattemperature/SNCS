@@ -12,7 +12,7 @@ let
     ;
 
   registrationFields = declarationType: {
-    name = lib.mkOption { type = lib.types.nonEmptyStr; };
+    name = lib.mkOption { type = types.name; };
     declaration = lib.mkOption { type = declarationType; };
     file = lib.mkOption {
       type = lib.types.str;

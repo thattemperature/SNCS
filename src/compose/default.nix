@@ -1,7 +1,9 @@
+{ inputs, ... }:
+
 {
 
   imports = [
-    ./exports.nix
+    inputs.flake-parts.flakeModules.flakeModules
     ./registrations.nix
     ./catalog.nix
     ./nixos.nix

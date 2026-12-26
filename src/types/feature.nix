@@ -4,7 +4,13 @@ let
 
   inherit (config.sncsInternal) types;
 
-  names = lib.mkOption {
+  interfaces = lib.mkOption {
+    type = lib.types.listOf types.name;
+    default = [ ];
+  };
+
+  # These keys belong to the native evaluator, not the SNCS catalog.
+  nativeRoots = lib.mkOption {
     type = lib.types.listOf lib.types.nonEmptyStr;
     default = [ ];
   };
@@ -21,12 +27,12 @@ in
   sncsInternal.types.feature = config.sncsInternal.helpers.recordType {
     options = {
 
-      name = lib.mkOption { type = lib.types.nonEmptyStr; };
+      name = lib.mkOption { type = types.name; };
 
-      requires = names;
-      extends = names;
-      nativeWrites = names;
-      nativeRequires = names;
+      requires = interfaces;
+      extends = interfaces;
+      nativeWrites = nativeRoots;
+      nativeRequires = nativeRoots;
       specialRequires = lib.mkOption {
         type = lib.types.listOf (
           lib.types.enum [
