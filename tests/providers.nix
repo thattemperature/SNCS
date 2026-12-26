@@ -72,6 +72,7 @@ let
     file = "remote.nix";
     declaration.name = "remote";
   };
+  checkDeclaration = fields: checkRecord (record // { declaration = record.declaration // fields; });
   checkRecord = entry: builtins.attrNames (providerCatalog [ { features = [ entry ]; } ]).feature;
 in
 {
@@ -99,6 +100,7 @@ in
         builtins.attrNames combined.config.flake.sncs == [
           "features"
           "hosts"
+          "interfaces"
         ]
       && !(combined.config.flake ? catalog);
 
@@ -129,15 +131,7 @@ in
         ]).nixosConfigurations;
 
     # Even unselected records from another flake must obey our rules.
-    providerBlocked = checkRecord (
-      record
-      // {
-        declaration = {
-          name = "remote";
-          nativeWrites = [ "_module" ];
-        };
-      }
-    );
+    providerBlocked = checkDeclaration { nativeWrites = [ "_module" ]; };
     providerNameMismatch = checkRecord (record // { name = "wrong"; });
     providerFactory = checkRecord (record // { mkModule = _: { }; });
     providerMissingFile = checkRecord (removeAttrs record [ "file" ]);
@@ -145,22 +139,14 @@ in
       let
         entries = providerCatalog [ { } ];
       in
-      entries.host == { } && entries.feature == { };
+      entries.host == { } && entries.feature == { } && entries.interface == { };
     partialProviders =
       (publish (inputs: [
         { inherit (inputs.a.sncs) features; }
         { inherit (inputs.b.sncs) hosts; }
       ])).config.networking.domain == "provider";
     providerUnknownField = builtins.attrNames (providerCatalog [ { featurs = [ ]; } ]);
-    providerMalformedDeclaration = checkRecord (
-      record
-      // {
-        declaration = {
-          name = "remote";
-          nixosModule = "not a function";
-        };
-      }
-    );
+    providerMalformedDeclaration = checkDeclaration { nixosModule = "not a function"; };
     providerHostMismatch =
       builtins.attrNames
         (providerCatalog [
@@ -172,15 +158,7 @@ in
           )
         ]).host;
     providerLazyCallback =
-      checkRecord (
-        record
-        // {
-          declaration = {
-            name = "remote";
-            nixosModule = _: throw "unselected callback executed";
-          };
-        }
-      ) == [ "remote" ];
+      checkDeclaration { nixosModule = _: throw "unselected callback executed"; } == [ "remote" ];
     providerUndeclaredWrite =
       let
         bad = consumerOutputs "bad.nix" { } [
@@ -209,8 +187,10 @@ in
       builtins.attrNames a.sncs == [
         "features"
         "hosts"
+        "interfaces"
       ]
       && a.sncs.hosts == [ ]
+      && a.sncs.interfaces == [ ]
       &&
         builtins.sort builtins.lessThan (map (record: record.name) a.sncs.features) == [
           "domain"

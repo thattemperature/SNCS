@@ -39,15 +39,17 @@ reject() {
 check nixosLeaf
 check registrationsLeaf
 check consumerOptions
+check noImplicitModules
+check explicitModules
 check hostLeaf
 check featureLeaf
+check interfaceLeaf
 check privateHelpers
 check mergedLibrary
 check lazyLibrary
 check libraryEnumeration
 reject featureCollision 'defined multiple times' flake.lib.mkFeature
 reject hostCollision 'defined multiple times' flake.lib.mkHost
-check directLibrary
 check library
 reject invalidHost 'not of type' declaration.features
 reject invalidClass 'not of type' declaration.class
@@ -138,12 +140,71 @@ reject unsupportedAfter 'SNCS: unsupported fragment wrapper in invalid-wrapper'
 reject unsupportedDefinition 'SNCS: unsupported fragment wrapper in invalid-wrapper'
 reject invalidFragment 'SNCS: invalid must return an attribute set'
 check nativeRead
+check nativeUnderscore
 reject ignoredCollision 'SNCS: conflicting key lib'
 check packageKey
 reject missingPackages "attribute 'pkgs' missing"
 check missingRootFallback
 check lazyNativeValue
 reject demandedNativeValue 'unused option was forced'
+
+# names.nix
+reject reservedHost 'not of type' declaration.name underscore
+reject reservedFeature 'not of type' declaration.name underscore
+reject reservedInterface 'not of type' declaration.name underscore
+reject reservedInput 'not of type' declaration.inputs underscore
+reject reservedOutput 'not of type' declaration.outputs underscore
+reject emptyInterfaceField 'not of type' declaration.inputs non-empty
+reject typeMarkerInterface 'not of type' declaration.name underscore
+reject typeMarkerInput 'not of type' declaration.inputs underscore
+reject typeMarkerOutput 'not of type' declaration.outputs underscore
+reject reservedSelection 'not of type' declaration.features underscore
+reject reservedRequirement 'not of type' declaration.requires underscore
+reject reservedExtension 'not of type' declaration.extends underscore
+reject reservedHostReference 'not of type' sncs.nixosConfigurations._demo.host underscore
+reject reservedLocalRecord 'not of type' sncs.localRegistrations.features .name underscore
+reject reservedProviderRecord 'not of type' sncs.providers .features .name underscore
+check underscoreOutput
+check internalUnderscores
+
+# interfaces.nix
+check interfacePublication
+check interfaceSource
+reject duplicateInterface 'SNCS: duplicate interface personal-information' duplicate.nix source-personal-information.nix
+reject badImportedInterface 'not of type' declaration.outputs.message.value sncs.providers
+check submoduleInterface
+reject badInterfaceType 'not of type' declaration.inputs.field.type
+reject missingOutputFunction 'has no value defined' declaration.outputs.message.value
+reject overlappingInterfaces 'SNCS: both cannot require and extend shared'
+check unselectedRequirement
+reject emptyRequirement 'not of type' declaration.requires
+reject badExtendModule 'not of type' declaration.extendModule
+reject badExtension 'not of type' declaration.extends
+reject unsupportedNativeImports 'does not exist' declaration.nativeImports
+reject providerOverlap 'SNCS: both cannot require and extend shared' both.nix
+reject interfaceSpecialCollision 'SNCS: conflicting key lib in test-feature'
+reject interfaceNativeCollision 'SNCS: conflicting key networking in test-feature'
+reject unknownInterface 'SNCS: test-feature requires unknown interface missing-interface' nixos machine
+reject undeclaredContribution 'SNCS: test-feature cannot extend personal-information'
+
+# interface-modules.nix
+reject missingInput 'has no value defined' sncs.inputs.text.line
+check mixedContributions
+reject unknownInput 'does not exist' sncs.inputs.text.typo
+reject privateWrite 'SNCS: intruder cannot write sncs'
+check emptyInputs
+check mergedInputs
+check underscorePayload
+reject wrongInput 'not of type' sncs.inputs.text.line
+reject wrongOutput 'not of type' sncs.outputs.text.message
+reject readOnlyOutput 'read-only' sncs.outputs.text.message
+check inactiveContributions
+check interfaceProjection
+check interfaceCycle
+check wrappedContribution
+reject hiddenContribution 'SNCS: hidden cannot extend unauthorized'
+reject orderedContribution 'SNCS: unsupported fragment wrapper in order'
+reject invalidContribution 'SNCS: invalid must return an attribute set'
 
 # publication.nix
 check registrationOnly

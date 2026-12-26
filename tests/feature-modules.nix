@@ -20,6 +20,7 @@ let
       networking.domain = lib.mkOption { type = lib.types.str; };
       networking.search = lib.mkOption { type = lib.types.listOf lib.types.str; };
       result = lib.mkOption { type = lib.types.raw; };
+      _driver = lib.mkOption { type = lib.types.str; };
       services = lib.mkOption { type = lib.types.raw; };
       lib = lib.mkOption { type = lib.types.raw; };
       unused = lib.mkOption {
@@ -39,7 +40,7 @@ let
       class = "nixos";
       modules = [
         fixture
-        (mkTargetFeatureModule feature.declaration "nixos")
+        (mkTargetFeatureModule feature.declaration "nixos" { activeLocalNames = [ ]; })
       ];
     };
 
@@ -146,6 +147,18 @@ in
             "${requires.networking.hostName}.test";
         };
       }).config.networking.domain == "laptop.test";
+    # Native roots obey the target permission rules, not SNCS identifier rules.
+    nativeUnderscore =
+      (evaluateFeature {
+        name = "driver";
+        nativeRequires = [ "_driver" ];
+        nativeWrites = [
+          "_driver"
+          "result"
+        ];
+        commonModule = _: { _driver = "native"; };
+        nixosModule = requires: { result = requires._driver; };
+      }).config.result == "native";
     ignoredCollision =
       (evaluateFeature {
         name = "conflict";

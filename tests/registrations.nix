@@ -34,6 +34,8 @@ let
     name = "test";
     declaration.name = "test";
   };
+  checkDeclaration =
+    fields: checkFeatures [ (feature // { declaration = feature.declaration // fields; }) ];
   selectDeclaration =
     fields: selectFeature (feature // { declaration = feature.declaration // fields; });
 in
@@ -50,13 +52,20 @@ in
             lists = option.type.getSubOptions [ ];
             hostFields = fields lists.hosts;
             featureFields = fields lists.features;
+            interfaceFields = fields lists.interfaces;
           in
           hostFields ? class
           && hostFields ? features
           && !(hostFields ? nativeWrites)
           && featureFields ? nativeWrites
           && featureFields ? commonModule
-          && !(featureFields ? class);
+          && featureFields ? requires
+          && featureFields ? extends
+          && featureFields ? extendModule
+          && !(featureFields ? class)
+          && interfaceFields ? inputs
+          && interfaceFields ? outputs
+          && !(interfaceFields ? nativeWrites);
       in
       checkSchema localRegistrations && checkSchema providers;
 
@@ -85,7 +94,7 @@ in
       let
         records = mergedRecords [ ];
       in
-      records.hosts == [ ] && records.features == [ ];
+      records.hosts == [ ] && records.features == [ ] && records.interfaces == [ ];
     hostInFeatureList = checkFeatures [ host ];
     featureInHostList = checkHosts [ feature ];
     duplicateFeatures =
@@ -156,10 +165,12 @@ in
         entries = catalog "shared.nix" {
           hosts = [ host ];
           features = [ shared ];
+          interfaces = [ shared ];
         };
       in
       entries.host.machine.declaration.class == "nixos"
-      && entries.feature.machine.declaration.nativeWrites == [ ];
+      && entries.feature.machine.declaration.nativeWrites == [ ]
+      && entries.interface.machine.declaration.outputs == { };
     duplicateOneDefinition = checkHosts [
       host
       host
@@ -172,6 +183,9 @@ in
         declaration = normalized.declaration;
       in
       declaration.nativeWrites == [ ]
+      && declaration.requires == [ ]
+      && declaration.extends == [ ]
+      && declaration.extendModule { } == { }
       && declaration.nativeRequires == [ ]
       && declaration.specialRequires == [ ]
       && builtins.isFunction declaration.commonModule
@@ -196,17 +210,10 @@ in
         }
       )
     ];
-    moduleSyntaxDeclaration = checkFeatures [
-      (
-        feature
-        // {
-          declaration = feature.declaration // {
-            _module.check = false;
-            typo = true;
-          };
-        }
-      )
-    ];
+    moduleSyntaxDeclaration = checkDeclaration {
+      _module.check = false;
+      typo = true;
+    };
     lazyDirectCallback =
       (selectDeclaration {
         commonModule = _: throw "callback evaluated during selection";
@@ -218,60 +225,17 @@ in
         };
       in
       entries.host.machine.declaration.features == [ ];
-    unselectedBlockedRead = checkFeatures [
-      (
-        feature
-        // {
-          declaration = feature.declaration // {
-            nativeRequires = [ "_module" ];
-            nativeWrites = [ "_module" ];
-          };
-        }
-      )
-    ];
-    unselectedPermissionFailure = checkFeatures [
-      (
-        feature
-        // {
-          declaration = feature.declaration // {
-            nativeRequires = [ "networking" ];
-          };
-        }
-      )
-    ];
+    unselectedBlockedRead = checkDeclaration {
+      nativeRequires = [ "_module" ];
+      nativeWrites = [ "_module" ];
+    };
+    unselectedPermissionFailure = checkDeclaration { nativeRequires = [ "networking" ]; };
     injectedSource = checkFeatures [ (feature // { file = "fake.nix"; }) ];
     nameMismatch = checkFeatures [ (feature // { name = "alias"; }) ];
     missingDeclarationName = checkFeatures [ (feature // { declaration = { }; }) ];
-    wrongDeclarationCallback = checkFeatures [
-      (
-        feature
-        // {
-          declaration = feature.declaration // {
-            commonModule = { };
-          };
-        }
-      )
-    ];
-    wrongDeclarationList = checkFeatures [
-      (
-        feature
-        // {
-          declaration = feature.declaration // {
-            nativeWrites = "networking";
-          };
-        }
-      )
-    ];
-    unknownDeclarationField = checkFeatures [
-      (
-        feature
-        // {
-          declaration = feature.declaration // {
-            typo = true;
-          };
-        }
-      )
-    ];
+    wrongDeclarationCallback = checkDeclaration { commonModule = { }; };
+    wrongDeclarationList = checkDeclaration { nativeWrites = "networking"; };
+    unknownDeclarationField = checkDeclaration { typo = true; };
     nonFunctionFactory = checkFeatures [ (feature // { mkModule = { }; }) ];
     unknownRegistrationField = checkFeatures [ (feature // { extra = true; }) ];
     emptyRegistrationName = checkFeatures [ (feature // { name = ""; }) ];

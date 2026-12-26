@@ -1,4 +1,4 @@
-{ inputs, ... }:
+{ inputs, evalConsumer, ... }:
 let
   inherit (inputs) sncs flake-parts;
   inherit (sncs) lib;
@@ -20,9 +20,39 @@ let
     in
     evaluation.config;
 
+  # flake is a submodule. Inspect its schema, not just the output values.
+  hasModules =
+    modules:
+    let
+      consumer = evalConsumer "adapter.nix" { } modules;
+    in
+    (consumer.options.flake.type.getSubOptions [ "flake" ]) ? modules;
+
   machine = {
     name = "example";
     class = "nixos";
+  };
+
+  # Share the requests, but check selection and native emission separately.
+  orderHost = machine // {
+    features = [
+      "b"
+      "a"
+      "b"
+    ];
+  };
+  orderFeature =
+    name:
+    let
+      registration = lib.mkFeature {
+        inherit name;
+        nixosModule = _: throw "assembly invoked a callback";
+      };
+    in
+    (builtins.head registration.sncs.localRegistrations.features) // { file = "${name}.nix"; };
+  orderCatalog.feature = {
+    a = orderFeature "a";
+    b = orderFeature "b";
   };
 
   extended = evaluate [
@@ -52,6 +82,8 @@ in
       let
         provider = evaluate [
           flake-parts.flakeModules.flakeModules
+          ../src/options/internal.nix
+          ../src/types/name.nix
           ../src/compose/nixos.nix
         ];
         consumer = evaluate [
@@ -109,7 +141,11 @@ in
       && !(consumer.options ? sncsInternal)
       && consumer.config.sncs.nixosConfigurations == { }
       && consumer.config.sncs.registrations.hosts == [ ]
-      && consumer.config.sncs.registrations.features == [ ];
+      && consumer.config.sncs.registrations.features == [ ]
+      && consumer.config.sncs.registrations.interfaces == [ ];
+
+    noImplicitModules = !(hasModules [ ]);
+    explicitModules = hasModules [ flake-parts.flakeModules.modules ];
 
     hostLeaf =
       let
@@ -132,6 +168,22 @@ in
       builtins.attrNames members == [ "mkFeature" ]
       && registration.declaration.name == "sample"
       && !(registration ? mkModule);
+    interfaceLeaf =
+      let
+        members = contribution ../src/lib/constructors/interface.nix;
+        registration =
+          builtins.head
+            (members.mkInterface { name = "sample"; }).sncs.localRegistrations.interfaces;
+      in
+      builtins.attrNames members == [ "mkInterface" ]
+      && registration.name == "sample"
+      &&
+        registration.declaration == {
+          name = "sample";
+          inputs = { };
+          outputs = { };
+        };
+
     privateHelpers =
       let
         helpers = extended.sncsInternal.helpers;
@@ -139,6 +191,8 @@ in
       builtins.isFunction helpers.buildCatalog
       && builtins.isFunction helpers.resolveHostFeatures
       && builtins.isFunction helpers.mkTargetFeatureModule
+      && builtins.isFunction helpers.mkLocalInterfaceModule
+      && !(extended.flake.lib ? mkLocalInterfaceModule)
       && !(extended.flake ? sncsInternal)
       && !(extended.flake.lib ? buildCatalog);
 
@@ -150,6 +204,7 @@ in
       && members.testConstructor "example" == "example"
       && builtins.isFunction members.mkHost
       && builtins.isFunction members.mkFeature
+      && builtins.isFunction members.mkInterface
       && members.types.str.check "data";
 
     lazyLibrary =
@@ -182,12 +237,13 @@ in
         { flake.lib.mkHost = null; }
       ]).flake.lib.mkHost;
 
-    directLibrary =
-      !(sncs ? mkLib) && builtins.isFunction lib.mkHost && builtins.isFunction lib.mkFeature;
-
-    # Exercise both functions and data through the public library.
+    # Exercise constructors, functions and data through the public library.
     library =
-      lib.types.str.check "sncs"
+      !(sncs ? mkLib)
+      && builtins.isFunction lib.mkHost
+      && builtins.isFunction lib.mkFeature
+      && builtins.isFunction lib.mkInterface
+      && lib.types.str.check "sncs"
       &&
         lib.unique [
           "a"
@@ -297,65 +353,22 @@ in
       in
       builtins.length (assembleHostModules catalog host);
 
-    # Assembly must validate selected features before NixOS gets a chance
-    # to evaluate them, without running the actual callbacks.
     assembledFeatures =
       let
-        inherit (extended.sncsInternal.helpers) assembleHostModules;
-        declaration = name: {
-          inherit name;
-          nativeWrites = [ ];
-          nativeRequires = [ ];
-          nixosModule = _: throw "assembly invoked a callback";
-        };
-        catalog.feature = {
-          a = {
-            file = "a.nix";
-            declaration = declaration "a";
-          };
-          b = {
-            file = "b.nix";
-            declaration = declaration "b";
-          };
-        };
-        host = {
-          name = "order";
-          class = "nixos";
-          features = [
-            "b"
-            "a"
-            "b"
-          ];
-        };
-        modules = assembleHostModules catalog host;
+        modules = extended.sncsInternal.helpers.assembleHostModules orderCatalog orderHost;
       in
       map (m: m._file) modules == [
         "b.nix"
         "a.nix"
       ];
 
-    # Test selection order independently of native definition merging.
     featureOrder =
       let
-        inherit (extended.sncsInternal.helpers) resolveHostFeatures;
-        catalog.feature = {
-          a.name = "a";
-          b.name = "b";
-        };
-        host = {
-          name = "order";
-          features = [
-            "b"
-            "a"
-            "b"
-          ];
-        };
-        selected = resolveHostFeatures catalog host;
+        selected = extended.sncsInternal.helpers.resolveHostFeatures orderCatalog orderHost;
       in
       map (feature: feature.name) selected == [
         "b"
         "a"
       ];
-
   };
 }

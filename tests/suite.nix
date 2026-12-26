@@ -29,6 +29,9 @@ in
     ./providers.nix
     ./registrations.nix
     ./feature-modules.nix
+    ./names.nix
+    ./interfaces.nix
+    ./interface-modules.nix
   ];
   options.tests = lib.mkOption {
     # Expected failures must not force the other cases to fail.
