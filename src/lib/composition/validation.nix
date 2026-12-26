@@ -1,21 +1,46 @@
-{ lib, ... }:
+{ config, lib, ... }:
 
 {
 
   sncsInternal.helpers = {
 
     validateDeclaration =
-      type: declaration:
+      type: check: declaration:
+      check (
+        (lib.modules.mergeDefinitions [ "declaration" ] type [
+          {
+            file = "SNCS constructor";
+            value = declaration;
+          }
+        ]).mergedValue
+      );
+
+    validateHost = host: builtins.deepSeq host host;
+
+    validateInterface =
+      interface:
       let
-        checked =
-          (lib.modules.mergeDefinitions [ "declaration" ] type [
-            {
-              file = "SNCS constructor";
-              value = declaration;
-            }
-          ]).mergedValue;
+        # Force the schema checks, not the internals of an option type: a
+        # submodule type can contain an evaluator with missing required values.
+        input = field: builtins.seq field.type true;
+        output = field: builtins.seq field.type (builtins.seq field.value true);
       in
-      builtins.deepSeq checked checked;
+      builtins.deepSeq [
+        interface.name
+        (map input (builtins.attrValues interface.inputs))
+        (map output (builtins.attrValues interface.outputs))
+      ] interface;
+
+    validateFeature =
+      feature:
+      let
+        inherit (config.sncsInternal) helpers var;
+        overlap = lib.intersectLists feature.requires feature.extends;
+      in
+      if overlap != [ ] then
+        throw "SNCS: ${feature.name} cannot require and extend ${builtins.head overlap}"
+      else
+        builtins.deepSeq feature (helpers.validateFeaturePermissions var.blockedNativeRoots.common feature);
 
     validateFeaturePermissions =
       blockedRoots: feature:
@@ -33,15 +58,16 @@
     validateRegistration =
       checkDeclaration: record:
       let
-        checked = builtins.deepSeq record record;
-        declaration = builtins.addErrorContext "while validating registration from ${checked.file}:" (
-          checkDeclaration checked.declaration
+        declaration = builtins.addErrorContext "while validating registration from ${record.file}:" (
+          checkDeclaration record.declaration
         );
       in
-      if checked.name != declaration.name then
-        throw "SNCS: registration name ${checked.name} does not match declaration name ${declaration.name} in ${checked.file}"
+      # A local file label is derived from the name definition. Demand the
+      # name first so an absent name reports the missing option, not head [].
+      if record.name != declaration.name then
+        throw "SNCS: registration name ${record.name} does not match declaration name ${declaration.name} in ${record.file}"
       else
-        checked;
+        builtins.seq record.file record;
   };
 
 }

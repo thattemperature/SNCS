@@ -3,7 +3,7 @@
 let
 
   inherit (config.sncsInternal.types) host;
-  inherit (config.sncsInternal.helpers) validateDeclaration;
+  inherit (config.sncsInternal.helpers) validateDeclaration validateHost;
 
 in
 
@@ -12,7 +12,7 @@ in
   flake.lib.mkHost =
     raw:
     let
-      declaration = validateDeclaration host raw;
+      declaration = validateDeclaration host validateHost raw;
     in
     builtins.seq declaration {
 

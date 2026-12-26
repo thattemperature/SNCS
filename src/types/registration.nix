@@ -6,9 +6,10 @@ let
   inherit (config.sncsInternal.helpers)
     recordType
     validateRegistration
-    validateFeaturePermissions
+    validateHost
+    validateInterface
+    validateFeature
     ;
-  inherit (config.sncsInternal.var) blockedNativeRoots;
 
   registrationFields = declarationType: {
     name = lib.mkOption { type = lib.types.nonEmptyStr; };
@@ -40,14 +41,21 @@ let
     hosts = lib.mkOption {
       type = lib.types.listOf (registrationType types.host);
       default = [ ];
-      apply = map (validateRegistration lib.id);
+      apply = map (validateRegistration validateHost);
       description = "Host definitions before duplicate detection.";
+    };
+
+    interfaces = lib.mkOption {
+      type = lib.types.listOf (registrationType types.interface);
+      default = [ ];
+      apply = map (validateRegistration validateInterface);
+      description = "Interface declarations before duplicate detection.";
     };
 
     features = lib.mkOption {
       type = lib.types.listOf (registrationType types.feature);
       default = [ ];
-      apply = map (validateRegistration (validateFeaturePermissions blockedNativeRoots.common));
+      apply = map (validateRegistration validateFeature);
       description = "Feature declarations before duplicate detection.";
     };
   };

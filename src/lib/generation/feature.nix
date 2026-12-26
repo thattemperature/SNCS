@@ -3,7 +3,7 @@
 {
 
   sncsInternal.helpers.mkTargetFeatureModule =
-    feature: class:
+    feature: class: context:
 
     {
       lib,
@@ -19,25 +19,28 @@
       special = lib.genAttrs feature.specialRequires (name: target.${name});
       # Only the option tree controls which keys exist. Keep config values lazy.
       reads = builtins.filter (name: builtins.hasAttr name options) feature.nativeRequires;
-      collisions = lib.intersectLists reads (builtins.attrNames special);
+      interfaces = lib.genAttrs feature.requires (name: config.sncs.outputs.${name});
+      collisions =
+        lib.intersectLists reads feature.specialRequires
+        ++ lib.intersectLists feature.requires (reads ++ feature.specialRequires);
       requires =
         if collisions != [ ] then
           throw "SNCS: conflicting key ${builtins.head collisions} in ${feature.name}"
         else
-          special // lib.genAttrs reads (name: config.${name});
+          interfaces // special // lib.genAttrs reads (name: config.${name});
 
       # Only these wrappers distribute over whole configuration fragments.
 
-      check =
-        body:
+      mapFragmentBodies =
+        transform: body:
         if !builtins.isAttrs body then
           throw "SNCS: ${feature.name} must return an attribute set"
         else if !(body ? _type) then
-          checkRoots body
+          transform body
         else if body._type == "merge" then
-          body // { contents = map check body.contents; }
+          body // { contents = map (mapFragmentBodies transform) body.contents; }
         else if body._type == "if" || body._type == "override" then
-          body // { content = check body.content; }
+          body // { content = mapFragmentBodies transform body.content; }
         else
           throw "SNCS: unsupported fragment wrapper in ${feature.name}";
 
@@ -48,13 +51,30 @@
         in
         if denied != [ ] then throw "SNCS: ${feature.name} cannot write ${builtins.head denied}" else body;
 
+      route =
+        body:
+        let
+          undeclared = lib.subtractLists feature.extends (builtins.attrNames body);
+          # Selection comes from the host. Never evaluate discarded payloads.
+          active = builtins.intersectAttrs (lib.genAttrs context.activeLocalNames lib.id) body;
+        in
+        if undeclared != [ ] then
+          throw "SNCS: ${feature.name} cannot extend ${builtins.head undeclared}"
+        else if active == { } then
+          { }
+        else
+          { sncs.inputs = active; };
+
+      check = mapFragmentBodies checkRoots;
+
     in
 
     {
       config = builtins.seq requires (
         lib.mkMerge [
-          (check ((feature.commonModule or (_: { })) requires))
-          (check ((feature.${class + "Module"} or (_: { })) requires))
+          (check (feature.commonModule requires))
+          (check (feature.${class + "Module"} requires))
+          (mapFragmentBodies route (feature.extendModule requires))
         ]
       );
     };

@@ -3,6 +3,12 @@
 let
 
   inherit (config.sncsInternal) types;
+
+  names = lib.mkOption {
+    type = lib.types.listOf lib.types.nonEmptyStr;
+    default = [ ];
+  };
+
   callback = lib.mkOption {
     type = types.function;
     default = _: { };
@@ -17,14 +23,10 @@ in
 
       name = lib.mkOption { type = lib.types.nonEmptyStr; };
 
-      nativeWrites = lib.mkOption {
-        type = lib.types.listOf lib.types.nonEmptyStr;
-        default = [ ];
-      };
-      nativeRequires = lib.mkOption {
-        type = lib.types.listOf lib.types.nonEmptyStr;
-        default = [ ];
-      };
+      requires = names;
+      extends = names;
+      nativeWrites = names;
+      nativeRequires = names;
       specialRequires = lib.mkOption {
         type = lib.types.listOf (
           lib.types.enum [
@@ -38,6 +40,7 @@ in
       nixosModule = callback;
       homeManagerModule = callback;
       commonModule = callback;
+      extendModule = callback;
     };
   };
 

@@ -3,8 +3,7 @@
 let
 
   inherit (config.sncsInternal.types) feature;
-  inherit (config.sncsInternal.var) blockedNativeRoots;
-  inherit (config.sncsInternal.helpers) validateDeclaration validateFeaturePermissions;
+  inherit (config.sncsInternal.helpers) validateDeclaration validateFeature;
 
 in
 
@@ -13,9 +12,7 @@ in
   flake.lib.mkFeature =
     raw:
     let
-      declaration = validateFeaturePermissions blockedNativeRoots.common (
-        validateDeclaration feature raw
-      );
+      declaration = validateDeclaration feature validateFeature raw;
     in
     builtins.seq declaration {
 

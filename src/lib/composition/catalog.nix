@@ -26,8 +26,11 @@ in
     let
       host = indexByName "host" registrations.hosts;
       feature = indexByName "feature" registrations.features;
+      interface = indexByName "interface" registrations.interfaces;
     in
-    # Validate both namespaces even when no host is published.
-    builtins.seq host (builtins.seq feature { inherit host feature; });
+    # Check every index even when no host is published. Leave record values lazy.
+    builtins.seq host (
+      builtins.seq feature (builtins.seq interface { inherit host feature interface; })
+    );
 
 }
