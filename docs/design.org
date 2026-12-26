@@ -6,21 +6,36 @@ The Simple Nix Configuration System (SNCS) composes NixOS configurations
 with flake-parts. A host selects named features. A publication request
 chooses which host to evaluate and what to call the result.
 
-The current API supports =mkHost=, native-only =mkFeature=, explicit
-providers and NixOS publication. The sections marked *planned* describe
-additional v1 contracts. The current schemas reject unsupported fields,
-even when their values are empty.
+Use =mkHost=, =mkFeature= and =mkInterface= to register declarations in
+one flake or share them across flakes. Only NixOS publication is
+available today. Sections marked *planned* describe native module
+registration, bridges and Home Manager publication. The current schema
+rejects unsupported fields, even ~nativeImports = [ ];~.
 
 See [[file:architecture.org][architecture]] for evaluation boundaries, [[file:helpers.org][helper contracts]] for private
 functions and [[file:development.org][development]] for the workflow and test commands.
 
+** Naming conventions
+
+An SNCS name is a nonempty string that does not start with =_=. For
+example, =work_box= is valid; =_private= and =_type= are reserved.
+This applies to host, feature, interface and registration names,
+interface input and output keys, and references in =features=,
+=requires=, =extends= and a publication's =host= field.
+
+The rule stops at the interface field. A field named =labels= may
+contain a key named =_id= if its type allows it. Native option roots,
+source labels and flake output keys follow their own rules. For example,
+if =work_box= is a registered NixOS host, you can publish it with
+~sncs.nixosConfigurations._demo.host = "work_box";~.
+
 ** Authoring a feature
 
 Use =inputs.sncs.lib= for constructors and SNCS's pinned Nixpkgs library.
-Import =source-*.nix= files as ordinary flake-parts modules. Some use
-the planned API. The =equivalent-result.nix= files are sketches of the
-registration records, not modules to import. The following example is
-the [[file:../examples/features/source-host-laptop.nix][laptop feature]] used below:
+Import =inputs.sncs.flakeModules.default= once in each participating
+flake. Import [[file:../examples/][source modules]] alongside it. The examples below use paths
+relative to =examples/= unless noted otherwise. Some files illustrate
+planned features. The [[file:../examples/features/source-host-laptop.nix][laptop feature]] sets the hostname and platform:
 
 #+begin_src nix
   { inputs, ... }:
@@ -34,18 +49,17 @@ the [[file:../examples/features/source-host-laptop.nix][laptop feature]] used be
   }
 #+end_src
 
-Registering a feature neither invokes its callbacks
-nor selects it for any host. A callback that needs the target evaluator's
-library must request =lib= through =specialRequires= and use =requires.lib=.
-This is distinct from the authoring library.
+Registration does not select the feature or invoke its callbacks.
+A callback that needs the target evaluator's library requests =lib=
+through =specialRequires= and reads =requires.lib=.
 
 ** Hosts and publication
 
-=mkHost= takes a nonempty =name=, a =class= (=nixos= or =homeManager=)
-and an ordered list of nonempty feature names, =features=, defaulting to
-=[ ]=. You can register both classes, but only publish =nixos= hosts
-today. A host accepts no native modules, option definitions,
-=system= or =standalone= field. Put machine settings in named features.
+=mkHost= takes a =name=, a =class= (=nixos= or =homeManager=) and an
+ordered list of feature names, =features=, defaulting to =[ ]=. Both
+classes can be registered. A host accepts no native modules, option
+definitions, =system= or =standalone= field. Put machine settings in
+named features.
 
 Use =sncs.nixosConfigurations.<output>.host= to select a registered
 host. Requests default to an empty set. An unknown host, wrong class or
@@ -56,14 +70,14 @@ schedule callbacks. Nix evaluates values on demand.
 
 ** Sharing registrations across flakes
 
-Import =inputs.sncs.flakeModules.default= in each participating flake.
-The adapter exports that flake's local registrations as =flake.sncs=.
-It also declares =sncs.providers=, an empty list by default. Adding a
-flake input alone does not register anything from it.
+The adapter exports the flake's local registrations as =flake.sncs=.
+To use another flake's registrations, add its =sncs= output to
+=sncs.providers= (default =[ ]=). Adding a flake input alone does not
+select it. SNCS neither requires nor enables =flake.modules=.
 
-The following blocks are flake-parts modules, one per flake. Each
-flake declares =sncs= and the providers it uses as flake inputs.
-Flake A imports two local features (paths relative to =examples/=):
+The next three blocks are flake-parts modules, one per flake. Each
+flake declares =sncs= and the providers it uses as inputs. Flake A
+imports two local features:
 
 #+begin_src nix
   { inputs, ... }:
@@ -111,24 +125,49 @@ A feature's source module receives A's inputs. Its callback retains
 those bindings, while requested =pkgs= and =lib= come from the target
 evaluator. B and C need no matching inputs for A's own dependencies.
 
-SNCS exports both =hosts= and =features=. When supplying a provider
-in =sncs.providers=, either list may be omitted and defaults to an
-empty list. An empty provider contributes nothing. Unknown fields
-are errors. Each record carries a name, declaration and source label.
-All local registrations are exported, including unselected ones.
-Keep secrets out of declarations. A provider supplies Nix code,
-so use trusted inputs. Duplicate names in one category are errors,
-including when the same nonempty provider is listed twice.
+The =sncs= output contains three lists: =hosts=, =features= and
+=interfaces=. A provider can omit any list; it defaults to =[ ]=. An
+empty provider contributes nothing. Unknown fields are errors. Each
+record carries a =name=, a =declaration= and a =file= label.
+
+Names must be unique within each category across local and selected
+provider records. A feature and an interface may share a name. Listing
+the same provider twice duplicates every record it supplies. SNCS
+exports even unselected local declarations, so keep secrets out of
+them. Only select trusted providers: declarations can contain Nix code.
 
 In B, =demo= is the output name, =work= is the host declaration, and
 =laptop= is the native hostname. The example evaluates settings; a
 bootable machine still needs boot and filesystem configuration.
 
+** Provider compatibility
+
+Providers and consumers must use compatible SNCS schemas. The consumer
+checks the exported records, including defaults the provider added.
+An unknown field is an error even when its value is an empty list. For
+example, an older consumer that does not recognize =nativeImports= cannot
+accept a feature exporting ~nativeImports = [ ];~.
+
+When A declares an input named =sncs=, B can share its own SNCS revision
+with A by setting this in B's =flake.nix=:
+
+#+begin_src nix
+  {
+    inputs.A.inputs.sncs.follows = "sncs";
+  }
+#+end_src
+
+This aligns the input revisions. B still selects A through
+=sncs.providers=, and A's source must work with the shared revision.
+
 * Features
 
-=mkFeature= takes a nonempty =name=. These lists contain nonempty
-strings and default to =[ ]=:
+=mkFeature= takes a =name=. All five lists below default to =[ ]=.
 
+- =requires= :: Interfaces to activate when the host selects this
+  feature. Each must resolve, even if the feature never reads a value.
+- =extends= :: Interfaces this feature may contribute to. This list
+  must be disjoint from =requires=. It does not activate interfaces.
 - =specialRequires= :: Arguments from the target evaluator. Only =pkgs=
   and =lib= are valid at registration. If the evaluator fails to supply
   one, the error occurs when the callback demands its value.
@@ -137,16 +176,19 @@ strings and default to =[ ]=:
 - =nativeWrites= :: Allowlist of top-level native option namespaces
   that callbacks may write. Entries may be unused on a given target.
 
-All three callbacks are optional functions with an empty fragment as
-the default. Each takes a single attribute set, =requires=, and returns
-option definitions. Keep =imports= and option declarations out of these
-fragments. SNCS merges =commonModule= with =nixosModule= on NixOS.
-The planned Home Manager evaluator pairs it with =homeManagerModule=.
+All four callbacks are optional functions. Each receives one attribute
+set, =requires=, and defaults to ~_: { }~. On NixOS, =commonModule= and
+=nixosModule= return native option definitions. The planned Home Manager
+evaluator pairs =commonModule= with =homeManagerModule= instead. Keep
+=imports= and option declarations out of these fragments.
+
+Use =extendModule= to contribute interface inputs. Its result is keyed
+by interface name rather than native option root.
 
 ** Native permissions
 
-In v1, every entry in =nativeRequires= must also appear in that
-feature's =nativeWrites=. The reverse does not hold. Writing
+Native roots are nonempty strings. Every entry in =nativeRequires= must
+also appear in that feature's =nativeWrites=. Writing
 =services= does not make =requires.services= available. Both lists
 stay flat, so a feature can declare permissions used by different
 target callbacks. Permissions apply to one feature at a time.
@@ -165,13 +207,17 @@ target callbacks. Permissions apply to one feature at a time.
 
 ** What a callback can read
 
-The =requires= argument contains the requested special arguments and
-available native reads. An available namespace is a top-level key in the
-target option tree, even if it groups nested options. An unavailable
-native read contributes no key. Direct access then fails, while an =or=
-fallback works. For a declared key, the native option type determines
-what happens when its value is demanded. A fallback cannot catch an
-evaluation error in a present value.
+The declaration's =requires= is a list of interface names. The callback's
+=requires= is an attribute set. It contains the outputs of just those
+interfaces, the requested special arguments and available native reads.
+For example, a feature declaring ~requires = [ "greeting" ];~ can read
+=requires.greeting.message=, but cannot read the interface's inputs.
+
+A native namespace is available if its top-level key exists in the
+target option tree, even when it groups nested options. An absent key
+allows an =or= fallback. A present key may still fail when read, for
+example if a required option has no value. A fallback cannot catch that
+error.
 
 SNCS rejects collisions between supplied keys even if the callback
 ignores its argument. It never passes the whole configuration, option
@@ -189,21 +235,44 @@ option values. Other wrappers, including =mkBefore=, =mkAfter= and
 retain their native semantics. For example, use
 ~{ networking.search = lib.mkBefore [ "first.test" ]; }~.
 
+When a condition depends on native configuration or interface outputs,
+keep the fragment's keys independent of that condition. An ordinary
+~if condition then { ... } else { }~ can recurse: the evaluator needs
+the keys to construct the configuration the condition reads. Use =mkIf=
+for the whole fragment or put the conditional inside an option value.
+This also applies to =extendModule=.
+
+For example, this feature sets the domain only when =primary-name=
+matches:
+
+#+begin_src nix
+  { inputs, ... }:
+  inputs.sncs.lib.mkFeature {
+    name = "conditional-domain";
+    requires = [ "personal-information" ];
+    specialRequires = [ "lib" ];
+    nativeWrites = [ "networking" ];
+    nixosModule = requires:
+      requires.lib.mkIf
+        (requires.personal-information.primary-name == "thattemperature")
+        { networking.domain = "example.test"; };
+  }
+#+end_src
+
+SNCS preserves wrapper order. To force a conditional definition, use
+~lib.mkIf condition (lib.mkForce fragment)~. Reversing the wrappers
+can pass the inner =mkIf= to the option type as a value.
+
 SNCS checks the arguments it supplies and the fragments it accepts.
 These checks cannot isolate arbitrary Nix code. Use source locations
 for diagnostics, not as proof of who wrote a value.
 
-* Interfaces and contributions (planned)
+* Interfaces and contributions
 
-Syncthing needs the path to its key. A private feature
-can configure agenix and contribute the runtime path to
-=syncthing-secrets=. The public Syncthing feature reads that
-interface. Replacing agenix with sops-nix changes the provider, not
-the consumer.
-
-=mkInterface= defines a name, typed inputs and read-only outputs for
-both targets. Each output has a type and a function of that interface's
-own merged inputs. For example:
+=mkInterface= takes a =name= and two attribute sets, =inputs= and
+=outputs=, which both default to ={ }=. Each field declares a Nix option
+=type=. Each read-only output also declares a =value= function that
+receives this interface's merged inputs. For example:
 
 #+begin_src nix
   { inputs, ... }:
@@ -227,44 +296,79 @@ available. Omitting the greeting's input =name= fails when =message= is
 demanded. In [[file:../examples/interfaces/source-personal-information.nix][personal-information]], omitting =belongings= yields ={ }=
 because its type is =attrsOf str=; a =listOf str= would yield =[ ]=.
 
-** Feature declarations
+** Contributing inputs
 
-The planned API adds three more lists of nonempty strings, each empty
-by default: =requires=, =extends= and =nativeImports=. All six lists
-apply across targets. Feature selectors and permissions below a native
-root are outside v1.
+Select contributors explicitly. For example, this feature supplies the
+input to =greeting= when another selected feature requires it:
 
-- =requires= names the interfaces a feature activates. Each name must
-  resolve and supplies its outputs under that key in the callback's
-  =requires= argument. An interface and a feature may share a name.
-  An interface and a supplied native read may not share a callback key.
-- =extends= names possible contribution destinations. It must be
-  disjoint from =requires= and does not activate an interface.
-- =nativeImports= requests trusted modules by name for this target.
-  Importing one grants no read or write permission.
+#+begin_src nix
+  { inputs, ... }:
+  inputs.sncs.lib.mkFeature {
+    name = "greeter";
+    extends = [ "greeting" ];
+    extendModule = _: { greeting.name = "Ada"; };
+  }
+#+end_src
 
-An optional =extendModule= callback takes the same argument as the
-configuration callbacks. It returns contributions keyed by interface
-name for both targets. Features may write inputs through this callback
-and read outputs through =requires=; they cannot read inputs or redefine
-outputs. The same whole-fragment wrapper rules apply.
+A feature that requires =greeting= reads =Hello, Ada!= from
+=requires.greeting.message= when the host also selects =greeter=.
+Requiring =greeting= alone does not select =greeter=.
 
-SNCS rejects undeclared destinations and writes to forwarded
-interfaces before filtering contributions. It keeps only active local
-destinations and ignores unknown or inactive declared destinations
-without evaluating their values.
+SNCS rejects any destination returned by =extendModule= that the feature
+did not list in =extends=. It then drops declared but inactive or
+unknown destinations without forcing their values. For active
+destinations the native module system checks input names and types
+and merges the definitions.
+The same whole-fragment wrapper rules apply as for native callbacks.
 
-An interface requirement never selects a provider. Two features may
-depend on each other's independent fields; a value that demands itself
-still causes infinite recursion.
+Two features may require each other's contributions as long as the
+values they read do not depend on themselves.
+
+** Example: passing a name between features
+
+The [[file:../examples/features/source-personal.nix][personal feature]] contributes =primary-name= to the
+[[file:../examples/interfaces/source-personal-information.nix][personal-information interface]]. The =domain= feature reads that output.
+This flake-parts module selects both features and publishes the host:
+
+#+begin_src nix
+  { inputs, ... }:
+  let
+    inherit (inputs.sncs) lib;
+  in
+  {
+    imports = [
+      inputs.sncs.flakeModules.default
+      ./features/source-host-laptop.nix
+      ./interfaces/source-personal-information.nix
+      ./features/source-personal.nix
+      (lib.mkFeature {
+        name = "domain";
+        requires = [ "personal-information" ];
+        nativeWrites = [ "networking" ];
+        nixosModule = requires: {
+          networking.domain = "${requires.personal-information.primary-name}.test";
+        };
+      })
+      (lib.mkHost {
+        name = "machine";
+        class = "nixos";
+        features = [ "host-laptop" "domain" "thattemperature-personal" ];
+      })
+    ];
+    sncs.nixosConfigurations.demo.host = "machine";
+  }
+#+end_src
+
+Reading =nixosConfigurations.demo.config.networking.domain= returns
+=thattemperature.test=. If you remove =thattemperature-personal=
+from the host's feature list, the interface still activates, but
+reading the domain fails because =primary-name= has no definition.
 
 * Native module registration (planned)
 
-The flake providing =agenix-syncthing= declares agenix as a flake
-input and registers its modules alongside the feature. The top-level
-flake selects that provider flake as a source and enables the
-feature. It needs neither a direct agenix input nor a second
-registration.
+A feature will request trusted native modules by SNCS name through
+=nativeImports=, a list that defaults to =[ ]=. For example, a provider
+can register both agenix targets with one name:
 
 #+begin_src nix
   { inputs, ... }:
@@ -275,115 +379,76 @@ registration.
   }
 #+end_src
 
-=mkNativeModule= registers at least one target module under a name.
-The declaration carries the original module values through the same
-=sncs= output as features. Only registered names are eligible for
-=nativeImports=. Names must be unique per target class.
+The provider exports the record in =flake.sncs.nativeModules=. The
+consumer selects the provider and enables a feature that requests
+=agenix=. It needs neither its own agenix input nor a second registration.
+Native modules are trusted: they receive the target evaluator's normal
+arguments and may declare options and imports. Importing one grants
+the requesting feature no additional read or write permissions.
 
-Registration alone imports nothing into a host. If two enabled
-features request =agenix=, resolve the name once for that target. If
-it is missing, report the requesting feature, module name and
-target. The provider flake and the native modules it registers are
-trusted: native modules receive the usual evaluator arguments and can
-declare options and imports.
+** Validation stages
 
-** Example: publishing a runtime path
+- Registration checks the SNCS name and allowed fields. Supply at least
+  one of =nixosModule= and =homeManagerModule=. Omit an unsupported
+  target. SNCS does not evaluate the supplied module values here.
+- The catalog requires a unique name per target class, even for unused
+  registrations. Two providers may register =agenix= for different
+  classes. Two NixOS registrations conflict, even if their values would
+  be identical.
+- Host assembly checks requests from selected features only. It resolves
+  each name for the host's class. The selected value must be a module
+  function, an attribute set or a path accepted by =lib.types.path=.
+  A missing target is an error; SNCS never falls back to the other class.
+  The native evaluator handles the module's imports, options and body.
 
-The provider requests the module by its registered name, =agenix=, and
-reads and writes the option namespace it defines, =age=. This excerpt
-covers just the key. Its encrypted source file sits beside the module.
+For example, if =homeManagerModule= throws, registration and a NixOS
+request for the valid =nixosModule= must still succeed. A Home Manager
+request for the same name exposes the error. This applies to local and
+imported records alike.
 
-#+begin_src nix
-  { inputs, ... }:
-  inputs.sncs.lib.mkFeature {
-    name = "agenix-syncthing";
-    extends = [ "syncthing-secrets" ];
-    nativeImports = [ "agenix" ];
-    nativeRequires = [ "age" ];
-    nativeWrites = [ "age" ];
+** Import order
 
-    commonModule = _: {
-      age.secrets.syncthing-key.file = ./key.age;
-    };
+SNCS scans selected features in host order and each =nativeImports=
+list from left to right. It emits each requested name once, at its first
+occurrence. Requests for =[ "X" "Y" ]= followed by =[ "Y" "Z" ]= yield
+=X=, =Y=, =Z=. SNCS compares names, not module values.
 
-    extendModule = requires: {
-      syncthing-secrets.key = requires.age.secrets.syncthing-key.path;
-    };
-  }
-#+end_src
+The host receives native imports first, then interface modules, then
+feature modules. SNCS does not interleave imports with their requesters.
+This fixes the emitted module order, not callback execution or the final
+order of merged list elements. Use =mkBefore= or =mkAfter= on individual
+option definitions when their relative order matters.
 
-The generated module supplies =config.age= as =requires.age=. Reading
-=.path= follows the final agenix configuration, including a custom
-installation path. Only the runtime path crosses the interface. The
-provider needs neither =syncthing-private= nor access to the
-plaintext.
-
-The consumer can use the same key on either target:
-
-#+begin_src nix
-  { inputs, ... }:
-  inputs.sncs.lib.mkFeature {
-    name = "syncthing";
-    requires = [ "syncthing-secrets" ];
-    nativeWrites = [ "services" ];
-
-    commonModule = requires: {
-      services.syncthing.key = requires.syncthing-secrets.key;
-    };
-  }
-#+end_src
-
-The [[file:../examples/features/source-syncthing.nix][full consumer]] also reads peer and folder settings from
-=syncthing-private= and the GUI username from =personal-information=.
-The [[file:../examples/features/source-syncthing-private.nix][peer example]] expects =laptopId= and =phoneId= next to its source
-file. Each file is a Nix expression that returns a device ID string.
-
-Import the [[file:../examples/features/source-agenix-syncthing.nix][agenix provider]] and the [[file:../examples/native-modules/source-agenix.nix][agenix registration]] in the provider
-flake. Put the encrypted =key.age=, =cert.age= and =gui-password.age=
-files next to the provider module. Both Syncthing targets expect the
-decrypted GUI password file to contain a plaintext password. The peer
-IDs and encrypted files are not included in this repository; make them
-available in your own flake's source. In a Git-backed flake, untracked
-files are not included.
-
-Keep all agenix configuration in the agenix provider feature,
-including any decryption identities, file ownership and activation
-settings needed by the setup. The provider must make the decrypted
-files readable by the account running the consumer. These settings are
-downstream policy; SNCS only handles the interface and its declared
-types.
-
-The example interface expects absolute filenames at evaluation time.
-The Home Manager agenix module can return a shell expression instead.
-Adding a local provider for standalone use must satisfy the same path
-contract; SNCS does not require an =age.secretsDir= override.
+The [[file:syncthing.org][Syncthing example]] shows how a feature imports the agenix module,
+reads a runtime path and contributes it to an interface.
 
 * Bridges and Home Manager publication (planned)
 
-=mkBridge= turns a Home Manager host into a selectable NixOS feature.
-In the [[file:../examples/bridges/source-thattemperature.nix][bridge example]], =name= names the generated feature, =host=
-names the Home Manager definition, and =user= names the existing NixOS
+SNCS will pin Home Manager as a flake input and supply both the NixOS
+integration module and the standalone evaluator. Providers only need
+Home Manager as a direct input if their own code uses it.
+
+The planned =mkBridge= constructor binds a registered Home Manager host
+to a NixOS user. It takes ={ name; host; user; forward; }=.
+In the [[file:../examples/bridges/source-thattemperature.nix][bridge example]], =name= identifies the generated feature, =host=
+selects the Home Manager definition and =user= identifies the NixOS
 account. The bridge embeds the definition under
 =home-manager.users.<user>=. The home definition can set
 =home.username= and =home.homeDirectory= explicitly when they match
 the values supplied by the NixOS account. These settings do not create
 that account.
 
-The bridge's =forward= list names the only interfaces inherited from
-the NixOS host. The [[file:../examples/hosts/source-laptop.nix][laptop host]] selects the providers and the bridge, while
-the [[file:../examples/hosts/source-home-manager.nix][home definition]] selects the consumers. The bridge forwards paths,
-not file permissions. Configure the receiving user's file access in
-the agenix provider. The home needs no second provider in this
-arrangement.
+The =forward= list names the interfaces inherited from the NixOS host.
+The [[file:syncthing.org][worked example]] shows the parent supplying a secret path to a home
+without enabling the corresponding service on the parent.
 
 Each name in =forward= is a parent-side interface requirement. The
 interface is activated on the NixOS parent because the bridge itself
 consumes it, even when no other parent feature reads that interface.
 
-Bridge names occupy the feature namespace. A duplicate bridge name or
-a bridge name colliding with an ordinary feature is an error. A bridge
-target is an embedded Home Manager host plus a NixOS user; two
-distinct bridges selected for the same user on one parent are an error.
+Only NixOS hosts may select bridges. Bridge names share the feature
+namespace, so they must be unique across bridges and ordinary features.
+Two bridges on the same parent cannot bind the same NixOS user.
 
 Only the selected child features' =requires= activate interfaces in
 the home. For each required name in =forward=, import the forwarding
@@ -401,50 +466,39 @@ interface and destination user.
 A forwarded output has exactly the parent's final value. The child
 neither recomputes it nor applies its type transformations a second time.
 
-** Publishing a NixOS host with an embedded home
+SNCS enables ~home-manager.useGlobalPkgs = true;~ for embedded homes.
+They use the enclosing NixOS package set. Embedding alone creates no
+standalone =homeConfigurations= output.
 
-This consumer assumes =my-features= registers the features, interfaces
-and native modules referenced by the example hosts. Paths are relative
-to =examples/=. The account and private files described above must be
-provided separately.
+** Publishing a standalone home
+
+A standalone home receives no forwarded interfaces. This planned
+example selects the [[file:../examples/features/source-cli-tools.nix][CLI tools]] feature without Syncthing, so it needs
+neither a secrets provider nor private device IDs:
 
 #+begin_src nix
   { inputs, ... }:
   {
     imports = [
       inputs.sncs.flakeModules.default
-      ./hosts/source-laptop.nix
-      ./hosts/source-home-manager.nix
-      ./bridges/source-thattemperature.nix
+      ./features/source-home-thattemperature.nix
+      ./features/source-basic-settings.nix
+      ./features/source-cli-tools.nix
+      (inputs.sncs.lib.mkHost {
+        name = "standalone";
+        class = "homeManager";
+        features = [ "home-thattemperature" "basic-settings" "cli-tools" ];
+      })
     ];
-
-    sncs.providers = [ inputs.my-features.sncs ];
-    sncs.nixosConfigurations.laptop = {
-      host = "laptop";
-    };
-  }
-#+end_src
-
-The bridge uses the enclosing NixOS package set. Embedding alone creates
-no standalone =homeConfigurations= output.
-
-** Publishing a standalone home
-
-For a standalone home, use the following request in a consumer that
-registers the [[file:../examples/hosts/source-home-manager.nix][home definition]] with its local providers enabled. A
-standalone home receives no forwarded interfaces from a parent.
-
-#+begin_src nix
-  { inputs, ... }:
-  {
     sncs.homeConfigurations.thattemperature = {
-      host = "thattemperature";
+      host = "standalone";
       pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
     };
   }
 #+end_src
 
-This publishes =homeConfigurations.thattemperature=. Only standalone
-requests take =pkgs=, and it is required. The two output sets can
-reuse the same output name. An unknown host or a host of the wrong
-class is an error.
+This publishes =homeConfigurations.thattemperature=. SNCS supplies the
+Home Manager evaluator; the standalone request must supply =pkgs=.
+Here the consumer uses its own =nixpkgs= input. NixOS and standalone
+Home Manager outputs may reuse the same key. An unknown host or a host
+of the wrong class is an error.

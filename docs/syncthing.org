@@ -1,0 +1,131 @@
+#+TITLE: Syncthing in an embedded home (planned)
+
+This example needs native module registration and Home Manager bridges.
+Neither is implemented yet. See [[file:design.org][the public API]] for the parts you can
+use today. Paths below are relative to =examples/=. The agenix and
+Syncthing snippets are excerpts. Use the linked source files instead
+of registering the excerpts alongside them.
+
+The NixOS host decrypts the files. The embedded home runs Syncthing.
+The bridge forwards runtime paths and device settings, not plaintext
+or file permissions. The receiving home needs no agenix import.
+
+* Supply a runtime path on NixOS
+
+The provider requests =agenix= and reads and writes =age=. This excerpt
+covers just the key. The path =./key.age= is relative to the provider
+module in =examples/features/=, not to the consumer flake.
+
+#+begin_src nix
+  { inputs, ... }:
+  inputs.sncs.lib.mkFeature {
+    name = "agenix-syncthing";
+    extends = [ "syncthing-secrets" ];
+    nativeImports = [ "agenix" ];
+    nativeRequires = [ "age" ];
+    nativeWrites = [ "age" ];
+
+    commonModule = _: {
+      age.secrets.syncthing-key.file = ./key.age;
+    };
+
+    extendModule = requires: {
+      syncthing-secrets.key = requires.age.secrets.syncthing-key.path;
+    };
+  }
+#+end_src
+
+The generated module supplies =config.age= as =requires.age=. Reading
+=.path= follows the final agenix configuration, including a custom
+installation path. Only the runtime path crosses the interface. The
+provider needs neither =syncthing-private= nor access to the
+plaintext.
+
+The consumer reads the same key on either target:
+
+#+begin_src nix
+  { inputs, ... }:
+  inputs.sncs.lib.mkFeature {
+    name = "syncthing";
+    requires = [ "syncthing-secrets" ];
+    nativeWrites = [ "services" ];
+
+    commonModule = requires: {
+      services.syncthing.key = requires.syncthing-secrets.key;
+    };
+  }
+#+end_src
+
+The [[file:../examples/features/source-syncthing.nix][full consumer]] also reads peer and folder settings from
+=syncthing-private= and the GUI username from =personal-information=.
+The [[file:../examples/features/source-syncthing-private.nix][peer example]] expects =laptopId= and =phoneId= next to its source
+file. Each file is a Nix expression that returns a device ID string.
+
+Import the [[file:../examples/features/source-agenix-syncthing.nix][agenix provider]] and the [[file:../examples/native-modules/source-agenix.nix][agenix registration]] in the provider
+flake. Put the encrypted =key.age=, =cert.age= and =gui-password.age=
+files next to the provider module. Both Syncthing targets expect the
+decrypted GUI password file to contain a plaintext password. The peer
+IDs and encrypted files are not included in this repository; make them
+available in your own flake's source. In a Git-backed flake, untracked
+files are not included.
+
+Keep all agenix configuration in the agenix provider feature,
+including any decryption identities, file ownership and activation
+settings needed by the setup. The provider must make the decrypted
+files readable by the account running the consumer. These settings are
+downstream policy; SNCS only handles the interface and its declared
+types.
+
+The secrets interface expects absolute filenames at evaluation time.
+The Home Manager agenix module can return a shell expression instead.
+Adding a local provider for standalone use must satisfy the same path
+contract; SNCS does not require an =age.secretsDir= override.
+
+* Select the providers and the consumer
+
+The [[file:../examples/hosts/source-laptop.nix][laptop host]] selects the personal, peer and agenix features plus the
+[[file:../examples/bridges/source-thattemperature.nix][bridge]]. The [[file:../examples/hosts/source-home-manager.nix][home definition]] selects Syncthing. The bridge lists three
+interfaces in =forward=: [[file:../examples/interfaces/source-personal-information.nix][personal-information]], [[file:../examples/interfaces/source-syncthing-private.nix][syncthing-private]] and
+[[file:../examples/interfaces/source-syncthing-secrets.nix][syncthing-secrets]]. Only the child enables the service.
+
+The example host assumes the account already exists. To declare it
+through SNCS instead, register this feature in =my-features= and add
+=user-thattemperature= to your copy of the laptop's =features= list:
+
+#+begin_src nix
+  { inputs, ... }:
+  inputs.sncs.lib.mkFeature {
+    name = "user-thattemperature";
+    nativeWrites = [ "users" ];
+    nixosModule = _: {
+      users.users.thattemperature.isNormalUser = true;
+    };
+  }
+#+end_src
+
+* Publish the parent
+
+This consumer assumes =my-features= registers the features, interfaces
+and native modules referenced by the example hosts. Supply the account
+and private files described above separately.
+
+#+begin_src nix
+  { inputs, ... }:
+  {
+    imports = [
+      inputs.sncs.flakeModules.default
+      ./hosts/source-laptop.nix
+      ./hosts/source-home-manager.nix
+      ./bridges/source-thattemperature.nix
+    ];
+
+    sncs.providers = [ inputs.my-features.sncs ];
+    sncs.nixosConfigurations.laptop = {
+      host = "laptop";
+    };
+  }
+#+end_src
+
+The result is a NixOS configuration with an embedded home. It creates
+no standalone =homeConfigurations= output. The host still needs its own
+boot and filesystem settings.

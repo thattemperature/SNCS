@@ -2,8 +2,7 @@
 
 Start with the behavior in [[file:design.org][design.org]]. Use [[file:architecture.org][architecture.org]] to decide
 where it belongs and [[file:helpers.org][helpers.org]] for internal contracts. If an example
-or a sketch disagrees with the public contract, resolve the
-disagreement before coding. A sketch is not a test oracle.
+disagrees with the public contract, settle that before coding.
 
 * One behavior at a time
 
@@ -44,8 +43,9 @@ as ordinary modules and identify any missing local files in comments.
 - Use =lib.evalModules= for option types, merging, permissions and
   forwarding. Do not mock the module system.
 - Use separate provider and consumer flake-parts evaluations for input
-  ownership. Use real NixOS and Home Manager evaluations for
-  publication and embedding.
+  ownership. Use real NixOS evaluations for publication. When adding
+  Home Manager support, exercise embedding and standalone publication
+  with the real Home Manager evaluator.
 - Exercise the [[file:../examples/][source examples]] with controlled fixtures for private
   files. Keep private data out of the repository. Report evaluation,
   builds and activation separately.
@@ -54,14 +54,12 @@ Let the module type system reject structural errors first. Test malformed
 records and declarations through the actual option boundary, including
 unknown fields, wrong types, missing required fields, functions where
 data records are expected and attempts to bypass checks with
-=_module.check = false=. Test semantic checks separately.
+~_module.check = false~. Test semantic checks separately.
 
 Force the exact result under test. For a lazy projection, first list
-its keys, then demand a selected value. Give an inactive contribution
-a throwing payload and verify that an unrelated result still
-evaluates. For an expected rejection, check the diagnostic when its
-cause matters: an unrelated evaluation failure must not satisfy the
-test. Avoid forcing an entire system configuration.
+its keys, then demand a selected value. For a rejection, check the
+diagnostic. An unrelated evaluation failure must not satisfy the test.
+Avoid forcing an entire system configuration.
 
 * Running the tests
 
@@ -69,8 +67,10 @@ The tests use the local flake and its locked inputs. Add new source
 files to Git so Nix can see them. From the repository root:
 
 #+begin_src sh
-  # Inspect one positive case, then run the complete suite.
+  # Each focused check should print true.
   nix eval --impure --json --file tests/default.nix laptop
+  nix eval --impure --json --file tests/default.nix interfacePublication
+  nix eval --impure --json --file tests/default.nix underscoreOutput
   bash tests/run.sh
 #+end_src
 
@@ -81,52 +81,68 @@ the specified diagnostic and any additional labels. The runner compares
 executed names with declared names and reports omissions or repeats.
 Running =nix flake check= alone does not run this suite.
 
-* Current coverage
+* Where to add a regression
 
-The [[file:../tests/authoring.nix][authoring tests]] exercise library merging and isolated modules. The
-[[file:../tests/registrations.nix][registration tests]] check defaults, labels, namespaces and malformed
-records. The [[file:../tests/providers.nix][provider tests]] use separate flake-parts evaluations to
-check input ownership, explicit selection and local-only exports.
-
-The [[file:../tests/feature-modules.nix][module tests]] supply only the option declarations needed by each
-feature. In particular they omit =pkgs=: listing a requested key must
-succeed even when reading its value would fail. The [[file:../tests/publication.nix][publication tests]]
-check selection errors by reading only =class=, before forcing any
-configuration value.
-
-The adapter currently calls =nixosSystem= from SNCS's pinned Nixpkgs.
-The first integration test publishes a small NixOS host using the
-[[file:../examples/features/source-host-laptop.nix][laptop]] and [[file:../examples/features/source-basic-settings.nix][basic settings]] features. The full example host also needs a
-bridge and interface providers. The test uses a separate host
-declaration rather than silently ignoring unsupported features. The
-derivation test adds a container boot fixture and evaluates the system
-derivation path; it does not build or activate the system.
+- [[file:../tests/authoring.nix][Authoring]]: constructor isolation, library merging, private helpers and
+  adapter imports. For =nixosLeaf=, supply the [[file:../src/options/internal.nix][internal options]] and
+  [[file:../src/types/name.nix][name type]] without importing other publishers. Compare the consumer's
+  flake option schema with and without explicit =flake.modules= support.
+- [[file:../tests/names.nix][Names]]: check declaration names, references, registration names and
+  interface keys separately. Pair a rejected =_private= with a valid
+  =work_box=. The =underscoreOutput= case publishes a real host under
+  =_demo=, so it checks more than request parsing.
+- [[file:../tests/registrations.nix][Registrations]]: exercise the local schema, labels, defaults and
+  duplicate detection. Read an exported record directly as well as
+  through the catalog: a provider need not publish any hosts.
+- [[file:../tests/providers.nix][Providers]]: use separate flake evaluations to test input ownership,
+  explicit selection, validation of imported records and local-only
+  exports. Try an unknown field with an empty default in a provider
+  record. The consumer must reject it rather than discard it.
+- [[file:../tests/feature-modules.nix][Feature modules]]: use a small native option tree for permission and
+  wrapper checks. Keep fragment keys static when a condition depends
+  on the target configuration. The fixture omits =pkgs= to distinguish
+  listing a requested key from evaluating its value.
+- [[file:../tests/interface-modules.nix][Interface modules]]: check typed merges, empty inputs, lazy outputs,
+  read-only definitions and contribution routing. Give a discarded
+  destination a throwing value and an active one a visible result.
+- [[file:../tests/interfaces.nix][Interface integration]]: check activation, key collisions and provider
+  labels through NixOS. The [[file:../examples/interfaces/source-syncthing-private.nix][Syncthing interface]] tests registration of
+  a submodule type with required fields and evaluation of a real entry.
+- [[file:../tests/publication.nix][Publication]]: read =class= alone for selection errors, then demand
+  specific native settings for successful hosts. The =laptop= fixture
+  selects [[file:../examples/features/source-host-laptop.nix][host-laptop]] and [[file:../examples/features/source-basic-settings.nix][basic-settings]]. The [[file:../examples/hosts/source-laptop.nix][full laptop example]] also
+  needs a bridge and native imports. The =derivation= test evaluates a
+  container's derivation path without building or activating it.
 
 * Acceptance cases for planned work
 
-Add these cases as each behavior becomes available. They describe gaps
-in the current suite.
+** Native imports
 
-** Interfaces and native imports
-
-- Check empty defaults for all six lists and reject invalid names,
-  overlapping requirements and contributions, and unknown requirements.
-  Allow a feature and an interface to share a name.
-- Demand an omitted string input, then try an omitted list and attribute
-  set. Expect an error only for the string. Test unused inputs, wrong
-  input and output types, and an attempted =mkForce= on an output.
-- Reject undeclared destinations. Ignore inactive and unknown declared
-  destinations without forcing their payloads. Test nested wrappers in
-  contributions as well as native fragments, including =mkIf false=.
-- Exercise a declaration cycle whose demanded values do not recurse.
-  Check key collisions even when the callback ignores its argument.
-- Register a native module in a provider and request it twice. Verify
-  one import, no implicit permissions and the provider's dependency with
-  a missing or competing consumer input. Test missing target variants,
-  same-class duplicates with both source labels and disjoint classes.
+- Replace =unsupportedNativeImports= when the field is implemented.
+  Check its empty default. Reject invalid names, functions and raw
+  modules in the request list.
+- Reject a registration with no target. Accept disjoint target classes
+  under one name. Reject same-class duplicates with both source labels,
+  even without a publication request. Use throwing values to prove the
+  duplicate check needs only metadata.
+- Pair a working NixOS module with a throwing Home Manager value. Test
+  constructor, local export, provider import and NixOS publication.
+  Selecting the other variant must expose the error. Repeat with a
+  non-module value, and test a missing variant separately.
+- Pass a module function through a provider. Check that it remains a
+  function until native evaluation, retains its provider's inputs and
+  receives the target's arguments. Importing it grants no permissions.
+- Request =[ "X" "Y" ]= and =[ "Y" "Z" ]= from successive features.
+  Inspect the emitted modules: =X=, =Y=, =Z= once each, then interfaces,
+  then features. Test native list merging separately. A missing module
+  diagnostic must identify the first requester, module and class.
 
 ** Home Manager and bridges
 
+- Use SNCS's Home Manager input for both paths. Check that two bridges
+  share one integration module and the parent's package set. For a
+  standalone request, verify that a package comes from its supplied
+  =pkgs= instead.
 - Publish different hosts under the same output key in both classes.
   Reject missing standalone =pkgs=, unknown hosts and class mismatches.
   Check that embedding alone creates no standalone output.
@@ -139,5 +155,5 @@ in the current suite.
   contributions only in the receiving home. Remove its last requirement:
   the parent still activates the interface, the child omits it, and the
   forwarded name still rejects contributions.
-- Exercise Syncthing separately on NixOS and in an embedded home.
+- Exercise [[file:syncthing.org][Syncthing]] separately on NixOS and in an embedded home.
   Forwarding paths to the home must not enable the system service.
