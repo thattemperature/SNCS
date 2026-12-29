@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 thattemperature <thattemperature@gmail.com>
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Code examples in this document are licensed separately under 0BSD.
+
 #+TITLE: Syncthing in an embedded home
 
 The [[file:../examples/bridges/source-thattemperature.nix][bridge]] lets a Home Manager service read paths supplied by a NixOS

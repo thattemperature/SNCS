@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 thattemperature <thattemperature@gmail.com>
+# SPDX-License-Identifier: 0BSD
+
 # Provide laptopId and phoneId alongside this module; they are not included.
 # Each file is a Nix expression containing a quoted Syncthing device ID.
 

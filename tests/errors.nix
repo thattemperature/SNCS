@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 thattemperature <thattemperature@gmail.com>
+# SPDX-License-Identifier: LGPL-3.0-or-later
+
 # Literal substrings, in any order. Cases not listed here must return true.
 # Context is part of the CLI diagnostic, not nix-unit's exception message.
 let

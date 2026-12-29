@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 thattemperature <thattemperature@gmail.com>
+# SPDX-License-Identifier: 0BSD
+
 # Register agenix in this flake (see ../native-modules/source-agenix.nix).
 # Provide key.age, cert.age and gui-password.age alongside this module.
 # These encrypted files are not included in the example.

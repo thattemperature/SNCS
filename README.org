@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 thattemperature <thattemperature@gmail.com>
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Code examples in this document are licensed separately under 0BSD.
+
+#+TITLE: SNCS — Simple Nix Configuration System
+
+SNCS composes NixOS and Home Manager configurations with flake-parts.
+See the [[file:docs/design.org][design and public API]] for usage examples.
+
+* License
+
+Copyright 2026 thattemperature <thattemperature@gmail.com>.
+
+SNCS is free software. You may redistribute it and modify it under the
+terms of the GNU Lesser General Public License as published by the Free
+Software Foundation, either version 3 of the License or, at your option,
+any later version (=LGPL-3.0-or-later=).
+
+This license covers the implementation, tests and documentation except
+as noted below. See [[file:COPYING][COPYING]] and [[file:COPYING.LESSER][COPYING.LESSER]] for the full terms.
+
+The files in [[file:examples/][examples/]] and code examples in the documentation are
+licensed separately under the [[file:LICENSE.0BSD][BSD Zero Clause License]] (=0BSD=). You may
+copy, modify and redistribute those examples without attribution.

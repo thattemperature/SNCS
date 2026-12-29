@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 thattemperature <thattemperature@gmail.com>
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Code examples in this document are licensed separately under 0BSD.
+
 #+TITLE: SNCS implementation structure
 
 See [[file:design.org][design.org]] for the public API, [[file:helpers.org][helpers.org]] for signatures and
