@@ -143,8 +143,8 @@ filesystem settings.
 From the SNCS repository root, run:
 
 #+begin_src sh
-  nix eval --impure --json --file tests/default.nix syncthingEmbedded
-  nix eval --impure --json --file tests/default.nix syncthingSystem
+  nix eval .#tests.test_syncthingEmbedded.expr
+  nix eval .#tests.test_syncthingSystem.expr
 #+end_src
 
 Both checks should print =true=. The [[file:../tests/bridge-syncthing.nix][fixture]] supplies a peer ID and a

@@ -63,34 +63,59 @@ Avoid forcing an entire system configuration.
 
 * Running the tests
 
-The tests use the local flake and its locked inputs. Add new source
-files to Git so Nix can see them. From the repository root:
+Run the complete suite from the repository root on =x86_64-linux= or
+=aarch64-linux=. Add new files to Git first so the flake can see them.
 
 #+begin_src sh
-  # Each focused check should print true.
-  nix eval --impure --json --file tests/default.nix hostFieldDefault
-  nix eval --impure --json --file tests/default.nix laptop
-  nix eval --impure --json --file tests/default.nix interfacePublication
-  nix eval --impure --json --file tests/default.nix underscoreOutput
-  nix eval --impure --json --file tests/default.nix nativeOrder
-  nix eval --impure --json --file tests/default.nix nativePath
-  nix eval --impure --json --file tests/default.nix standaloneHome
-  nix eval --impure --json --file tests/default.nix mixedHomes
-  nix eval --impure --json --file tests/default.nix hostDependencies
-  nix eval --impure --json --file tests/default.nix bridgeAssertionScope
-  nix eval --impure --json --file tests/default.nix bridgePackages
-  nix eval --impure --json --file tests/default.nix importedBridge
-  nix eval --impure --json --file tests/default.nix forwardedMixed
-  nix eval --impure --json --file tests/default.nix syncthingEmbedded
-  bash tests/run.sh
+  nix flake check -L
 #+end_src
 
-Add a named case to the relevant test module. Import new modules in
-[[file:../tests/suite.nix][suite.nix]]. Register each case once in [[file:../tests/run.sh][run.sh]]: =check= expects
-the JSON value =true=; =reject= expects an evaluation error containing
-the specified diagnostic and any additional labels. The runner compares
-executed names with declared names and reports omissions or repeats.
-Running =nix flake check= alone does not run this suite.
+The [[file:../tests/default.nix][check]] runs =nix-unit= from the locked Nixpkgs, then checks the full
+CLI diagnostics for cases that require source context. It builds a test
+derivation, not the example systems. A successful check can be cached.
+Use ~nix build --rebuild --no-link -L .#checks.x86_64-linux.sncs~ to
+repeat a cached check on x86-64 Linux. The =--no-build= option to
+=nix flake check= only evaluates the check derivation.
+
+For a quick check, select a case by its generated =test_= name. Use
+~--inputs-from .~ to get =nix-unit= from the same locked Nixpkgs. This
+checks the result or the primary error message, not source context:
+
+#+begin_src sh
+  nix shell --inputs-from . nixpkgs#nix-unit -c nix-unit --flake .#tests --attr test_hostFieldDefault
+#+end_src
+
+To inspect a raw result or an error trace, evaluate the case's =expr=
+attribute directly:
+
+#+begin_src sh
+  nix eval .#tests.test_hostFieldDefault.expr
+  # This command should fail and mention remote.nix.
+  nix eval .#tests.test_providerBlocked.expr
+#+end_src
+
+** Adding a case
+
+Add a named expression under =tests= in the relevant test module.
+Import new modules in [[file:../tests/suite.nix][suite.nix]]. The [[file:../tests/default.nix][test module]] evaluates the suite
+with the current flake as =inputs.sncs= and publishes each expression
+under =flake.tests= with a =test_= prefix. Use a unique name containing only
+letters, digits, underscores and hyphens. The suite must not be empty.
+
+A positive case must return =true=. For a rejection, add its name to
+[[file:../tests/errors.nix][errors.nix]] and list the literal fragments required in the error
+message. All fragments must match, in any order. For example:
+
+#+begin_example
+  missingHost = [ "SNCS: unknown host example" ];
+  providerBlocked = withContext [ "SNCS: remote cannot request _module" ] [ "remote.nix" ];
+#+end_example
+
+Use =withContext= when a label comes from =builtins.addErrorContext=
+rather than the primary message. The first list is checked by =nix-unit=.
+The flake check also evaluates that case with =nix eval= and requires
+both lists in the same failed diagnostic. Run the complete check before
+committing. A bare =nix-unit= run cannot verify those labels.
 
 * Where to add a regression
 

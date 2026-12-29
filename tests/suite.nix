@@ -43,7 +43,7 @@ in
   ];
   options.tests = lib.mkOption {
     # Expected failures must not force the other cases to fail.
-    type = lib.types.lazyAttrsOf lib.types.raw;
+    type = lib.types.lazyAttrsOf (lib.types.uniq lib.types.raw);
   };
   config.systems = [ ];
   config._module.args = {
