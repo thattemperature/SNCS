@@ -24,8 +24,11 @@ Constructors do not publish hosts or invoke callbacks.
 
 * Private types and validation
 
-[[file:../src/types/name.nix][sncsInternal.types.name]] checks SNCS identifiers and references. For
-interface fields, =attrsOf= checks the values, so [[file:../src/types/interface.nix][fieldsOf]] also applies
+[[file:../src/types/name.nix][sncsInternal.types.lookupKey]] accepts nonblank, context-free strings for
+native roots, account keys and standalone systems. Special arguments
+also require a supported name. =sncsInternal.types.name= adds the SNCS
+restriction on leading underscores for identifiers and references.
+For interface fields, =attrsOf= checks the values, so [[file:../src/types/interface.nix][fieldsOf]] also applies
 =types.name.check= to each key. The [[file:../src/types/function.nix][function type]] accepts a single Nix
 function and preserves it without calling it.
 
@@ -43,14 +46,16 @@ The following functions live in =sncsInternal.helpers=:
   validateRegistration = checkDeclaration: typedRecord: checkedRecord
 #+end_example
 
-- [[file:../src/types/record.nix][recordType]] accepts attribute sets without =_module= and delegates
+- [[file:../src/types/record.nix][recordType]] rejects =_module= and residual =_type= before delegating
   merging and suboption discovery to the submodule schema. Both
   publishers use this helper for their request records.
-- [[file:../src/lib/composition/validation.nix][validateDeclaration]] merges a single definition through the supplied
-  type, then applies the category check to the normalized value.
+- [[file:../src/lib/composition/validation.nix][validateDeclaration]] checks the original argument with =type.check=,
+  merges the plain record through that type, then applies the category
+  check to the normalized value. The initial check applies to the whole
+  argument. Individual fields still use their own Nix merge rules.
 - =validateHost= and =validateBridge= force their typed fields. The
-  [[file:../src/types/bridge.nix][bridge type]] checks names and a nonempty account key. Host lookup and
-  class checks wait for selection.
+  [[file:../src/types/bridge.nix][bridge type]] uses =name= for SNCS references and =lookupKey= for the
+  NixOS account. Host lookup and class checks wait for selection.
 - =validateFeature= checks common permissions and rejects overlap
   between =requires= and =extends=.
 - =validateInterface= checks the name, the type of every field and the
@@ -76,6 +81,7 @@ The following functions live in =sncsInternal.helpers=:
   mkLocalInterfaceModule = interface: nativeModule
   mkForwardedInterfaceModule = interface: nativeModule
   mkTargetFeatureModule = feature: class: context: nativeModule
+  homeManagerIntegration = bridgeRecords: nativeModule
   mkBridgeModule = bridge: childModules: nativeModule
 #+end_example
 
@@ -102,9 +108,11 @@ The following functions live in =sncsInternal.helpers=:
   contains =activeLocalNames=, =forwarded= and =user=. Outside a bridge,
   =forwarded= is empty and =user= is null. Contributions to forwarded
   names fail even if the child never requests them.
-- [[file:../src/lib/generation/bridge.nix][mkBridgeModule]] binds a child module list to one user and asserts the
-  final account identity. The shared =homeManagerIntegration= module
-  enables both package flags once per parent with bridges.
+- [[file:../src/lib/generation/bridge.nix][mkBridgeModule]] binds a child module list to one user and asserts that
+  the final username, home directory and UID match the NixOS account.
+  =homeManagerIntegration= produces one module per parent with bridges.
+  It enables =useGlobalPkgs= and =useUserPackages= and checks for duplicate
+  logins among the selected bridges.
 
 * Publisher-local functions
 
@@ -120,4 +128,5 @@ Each publisher defines its own =publish= function:
 Both resolve the host and assemble its modules before entering the
 native evaluator. The [[file:../src/compose/nixos.nix][NixOS publisher]] passes the modules to =nixosSystem=.
 The [[file:../src/compose/home-manager.nix][standalone publisher]] passes them to =homeManagerConfiguration= with
-SNCS's Nixpkgs package set for the requested system.
+SNCS's initial package set. It checks the returned home's effective
+host platform against the requested system.

@@ -91,8 +91,11 @@ Keep the three contributors on the laptop. Leave their names commented
 out in the home: enabling them there would write to forwarded interfaces.
 
 The [[file:../examples/features/source-home-thattemperature.nix][home feature]] specifies =thattemperature= and =/home/thattemperature=.
-The NixOS account must match both values. If no feature defines the
-account yet, register this feature in =my-features= and add
+The NixOS account must match both values. Leave =home.uid= unset so
+Home Manager can inherit the account's UID. If NixOS assigns the UID
+dynamically, both values remain null during evaluation.
+
+If no feature defines the account, register this in =my-features= and add
 =user-thattemperature= to your copy of the laptop's =features= list:
 
 #+begin_src nix

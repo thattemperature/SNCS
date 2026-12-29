@@ -66,6 +66,12 @@ Recomputing it would lose the original location and define a read-only
 field twice.
 
 Constructors and registration lists use the same declaration schemas.
+Each constructor checks the raw argument before =mergeDefinitions=
+can strip a definition wrapper. This shallow check leaves the fields
+for the option type to merge. For example, =hostFieldDefault= in
+[[file:../tests/records.nix][records.nix]] checks that a field-level =mkDefault= supplies the same name
+to the registration record and to its declaration.
+
 The list's =apply= maps validation over the records lazily. Reading a
 record checks it even if the flake only exports registrations and never
 requests a host. This catches invalid direct and imported declarations,
@@ -123,8 +129,10 @@ only the provider export does not perform this duplicate check.
 
 Both request types use [[file:../src/types/record.nix][recordType]]. A plain submodule would let a request
 set ~_module.check = false;~ and silently ignore unknown fields. The
-record check rejects =_module= before submodule evaluation. Requests
-can still combine fields from separate definitions.
+record check rejects =_module= and any residual =_type= before passing
+the definitions to the submodule. Otherwise a second merge could unwrap
+an unchecked record, for example inside ~mkForce (mkIf true record)~.
+Requests can still combine fields from separate definitions.
 
 ** Resolving dependencies
 
@@ -210,6 +218,10 @@ The request supplies =system=. The publisher passes
 =home-manager.lib.homeManagerConfiguration= with the assembled modules.
 Home Manager may reimport Nixpkgs with its merged settings and overlays.
 A feature requesting =pkgs= sees the package set from that evaluation.
+Home Manager sets =nixpkgs.system= with =mkDefault=. The standalone
+publisher checks the returned package set's host platform against the
+request before returning that home. Replacing the home's =assertions=
+list cannot suppress this check.
 
 SNCS declares =flake.homeConfigurations= as ~lazyAttrsOf raw~
 without an option default. Mapping an empty request set already gives
@@ -254,23 +266,34 @@ user's configuration priority over another's.
 If the parent selects any bridges, the [[file:../src/lib/generation/bridge.nix][shared integration module]] imports
 =home-manager.nixosModules.home-manager= once. It enables =useGlobalPkgs=
 and =useUserPackages= under =home-manager=. Each bridge contributes
-the assembled child modules to its own
-=home-manager.users.<user>.imports= and a NixOS assertion. Standalone
-publication does not participate in this process.
+the assembled child modules to =home-manager.users.<user>.imports=.
+Standalone publication does not participate in this process.
 
-The assertion reads the two records during native evaluation:
+The shared module groups the selected bridge records by the final
+=users.users.<key>.name= and asserts one bridge per login. Two distinct
+keys can resolve to the same login, so the earlier duplicate-key check
+alone cannot detect this conflict.
+
+SNCS uses ordinary NixOS assertions for these checks. Some NixOS
+submodules, including Prometheus exporters, reuse the parent's option
+declaration. Adding =apply= there would copy bridge checks into unrelated
+submodules and could report the same failure more than once. Native
+priority rules apply, so forcing an empty assertions list removes the
+checks. Each binding contributes its own identity assertion:
 
 #+begin_example
   account = config.users.users.${bridge.user};
   home = config.home-manager.users.${bridge.user}.home;
   assertion =
     home.username == account.name
-    && home.homeDirectory == account.home;
+    && home.homeDirectory == account.home
+    && home.uid == account.uid;
 #+end_example
 
 The diagnostic names the bridge and account key. Conflicting
 ordinary definitions can fail during merging. The assertion also catches
-a stronger definition that would change the activation user or directory.
+a stronger definition that changes the username, directory or UID.
+Two null UIDs match; a null UID never matches an integer.
 
 ** Routing inside the child
 

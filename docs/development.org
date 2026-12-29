@@ -68,6 +68,7 @@ files to Git so Nix can see them. From the repository root:
 
 #+begin_src sh
   # Each focused check should print true.
+  nix eval --impure --json --file tests/default.nix hostFieldDefault
   nix eval --impure --json --file tests/default.nix laptop
   nix eval --impure --json --file tests/default.nix interfacePublication
   nix eval --impure --json --file tests/default.nix underscoreOutput
@@ -76,6 +77,7 @@ files to Git so Nix can see them. From the repository root:
   nix eval --impure --json --file tests/default.nix standaloneHome
   nix eval --impure --json --file tests/default.nix mixedHomes
   nix eval --impure --json --file tests/default.nix hostDependencies
+  nix eval --impure --json --file tests/default.nix bridgeAssertionScope
   nix eval --impure --json --file tests/default.nix bridgePackages
   nix eval --impure --json --file tests/default.nix importedBridge
   nix eval --impure --json --file tests/default.nix forwardedMixed
@@ -102,10 +104,20 @@ Running =nix flake check= alone does not run this suite.
   =features=, =bridges=, =nativeModules= and =interfaces=. The child host
   is deliberately absent and the selected native variant throws if read.
   Either failure would mean the resolver did work reserved for assembly.
+- [[file:../tests/records.nix][Records]]: compare =hostFieldDefault= with =wrappedHost=. The first sets
+  ~name = lib.mkDefault "box";~ and checks both names in the registered
+  host. The second wraps the whole declaration in =mkForce= and must
+  fail. Cover all five constructors. Test nested wrappers through local
+  registrations, a raw provider and both publishers. Keep
+  =splitHomeRequest= as a positive control for merging separate fields.
 - [[file:../tests/names.nix][Names]]: check declaration names, references, registration names and
   interface keys separately. Pair a rejected =_private= with a valid
   =work_box=. The =underscoreOutput= case publishes a real host under
-  =_demo=, so it checks more than request parsing.
+  =_demo=, so it checks more than request parsing. Compare a literal
+  filename with the same text derived from a store path. Require the
+  name-type error before catalog indexing. Check contextual account
+  keys, native roots, special arguments and standalone systems at the
+  schema boundary. Keep =_alice= and =_driver= as positive controls.
 - [[file:../tests/registrations.nix][Registrations]]: exercise the local schema, labels, defaults and
   duplicate detection. Read an exported record directly as well as
   through the catalog: a provider need not publish any hosts.
@@ -148,6 +160,10 @@ Running =nix flake check= alone does not run this suite.
   the outcome.
 - [[file:../tests/home-publication.nix][Standalone homes]]: evaluate the same CLI tools home for two systems.
   Check the account, packages, activation derivation and overlays.
+  Demand the activation package with both ordinary and forced platform
+  overrides. Require the output name and both systems in the error.
+  In =homeResetAssertions=, force the native assertions list to be empty
+  and check that publication still rejects the wrong platform.
   Exercise provider imports, local interfaces and the selected native
   variant. Check request diagnostics and permissions before callbacks.
   Use different platforms for the manual and generated homes so the
@@ -168,9 +184,17 @@ Running =nix flake check= alone does not run this suite.
 - Duplicate bindings: in =bridgeDoubleUser=, require both bridge names
   and source labels plus the phrase =same user alice on host box=.
   Checking only =alice= would also match the bridge name =alice-home=.
+  For =bridgeDuplicateLogin=, use distinct account keys and distinct
+  UIDs but the same login. Demand the NixOS system derivation.
+- Assertion scope: =bridgeAssertionScope= forces a UID mismatch with an
+  nginx exporter and a network interface. Expect one parent failure and
+  none in the submodules. In =bridgeResetAssertions=, forcing an empty
+  NixOS assertion list discards the bridge assertion as well. Contrast
+  this with =homeResetAssertions=, which tests the standalone publisher.
 - Account checks: use a login name different from the attribute key.
-  Test ordinary merge conflicts and force the wrong username or directory
-  separately. Inspect the failed assertions for the bridge and account
+  Test ordinary merge conflicts and force the wrong username, directory
+  or UID separately. Check matching UIDs, two unset UIDs and mismatches
+  in both directions. Check the diagnostic for the bridge and account
   key. Without a declared account, =useUserPackages= can still create a
   user entry through =packages=. Expect native account validation to fail,
   not necessarily a missing key or an identity mismatch.

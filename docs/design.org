@@ -7,23 +7,52 @@ Manager configurations with flake-parts. Publish a home on its own or
 embed it in a NixOS host through a bridge.
 
 Use =mkHost=, =mkFeature=, =mkInterface=, =mkNativeModule= and =mkBridge=
-to register declarations locally or share them across flakes.
+to register declarations locally or share them across flakes. Pass a
+plain attribute set to each constructor. You can set a default on a
+field, as in ~name = lib.mkDefault "box";~. Wrapping the entire argument
+in =mkIf=, =mkForce= or =mkMerge= fails before Nix merges the fields.
+See [[*Wrapped definitions][wrapped definitions]] for the separate rules on callback results.
+
+To register a feature conditionally, concatenate the list returned by
+=lib.optional= with the other imports. This example registers =tools=
+only when the consumer declares an input called =toolbox=:
+
+#+begin_src nix
+  { inputs, ... }:
+  let
+    inherit (inputs.sncs) lib;
+  in
+  {
+    imports = [ inputs.sncs.flakeModules.default ]
+      ++ lib.optional (inputs ? toolbox) (lib.mkFeature { name = "tools"; });
+  }
+#+end_src
+
+Registering =tools= does not select it. A host that lists it in
+=features= must also have access to its registration.
 
 See [[file:architecture.org][architecture]] for evaluation boundaries, [[file:helpers.org][helper contracts]] for private
 functions and [[file:development.org][development]] for the workflow and test commands.
 
 ** Naming conventions
 
-An SNCS name is a nonempty string that does not start with =_=. For
-example, =work_box= is valid; =_private= and =_type= are reserved.
+An SNCS name must be a nonblank string without Nix store context and
+must not start with =_=. For example, =work_box= is valid; =_private=
+and =_type= are reserved. A filename extracted from a string containing
+a store path can retain that context. Use a literal name instead.
 The rule covers hosts, features, bridges, interfaces, native modules
 and their registration names. It also applies to interface field names,
 entries in =features=, =requires=, =extends=, =nativeImports= and =forward=,
-and references to a =host=. The bridge's =user= is a NixOS account key.
+and references to a =host=.
 
-The rule stops at the interface field. A field named =labels= may
-contain a key named =_id= if its type allows it. Native option roots,
-source labels and flake output keys follow their own rules. For example,
+Bridge account keys, native option roots, special argument names and
+standalone systems must also be nonblank and free of Nix store context.
+The SNCS underscore restriction does not apply to these keys. For
+example, a bridge can bind =_alice=. Special arguments are still limited
+to =lib= and =pkgs=.
+
+A field named =labels= may contain a key named =_id= if its type allows
+it. Source labels and flake output keys follow their own rules. For example,
 if =work_box= is a registered NixOS host, you can publish it with
 ~sncs.nixosConfigurations._demo.host = "work_box";~.
 
@@ -68,6 +97,12 @@ Only explicit selections enable features. SNCS keeps the first
 occurrence of each name in =features=. The resulting module order can
 affect native merges, but does not schedule callbacks. Nix evaluates
 values on demand.
+
+When migrating, preserve the relative order of the original module
+groups. Nix can merge equal-priority list contributions in reverse
+import order, and flattening nested imports can change that order.
+If the result depends on a specific order, use =lib.mkBefore= or
+=lib.mkAfter= on the option value.
 
 ** Sharing registrations across flakes
 
@@ -192,11 +227,11 @@ by interface name rather than native option root.
 
 ** Native permissions
 
-Native roots are nonempty strings. Every entry in =nativeRequires= must
-also appear in that feature's =nativeWrites=. Writing
-=services= does not make =requires.services= available. Both lists
-stay flat, so a feature can declare permissions used by different
-target callbacks. Permissions apply to one feature at a time.
+Native roots follow the [[*Naming conventions][lookup key rules]]. Every entry in
+=nativeRequires= must also appear in that feature's =nativeWrites=.
+Writing =services= does not make =requires.services= available. Both lists
+stay flat, so a feature can declare permissions used by different target
+callbacks. Permissions apply to one feature at a time.
 
 - Registration checks the read subset rule and rejects =_module=,
   =sncs= and =specialisation= in either list, even on unused features.
@@ -211,6 +246,14 @@ target callbacks. Permissions apply to one feature at a time.
   the relevant namespace on each target.
 - Both common and target fragments must stay within =nativeWrites=.
   The native evaluator still rejects a write to an unknown option.
+
+Permissions cover the whole root, including nested module options.
+For example, =virtualisation= includes =vmVariant= and
+=vmVariantWithBootLoader=. A feature with write access can set
+=virtualisation.vmVariant.networking.domain= without permission to
+write =networking= on the parent. This changes the VM's domain only.
+Read access to =virtualisation= also exposes the VM configurations,
+including their SNCS inputs. SNCS does not filter nested paths.
 
 ** What a callback can read
 
@@ -302,6 +345,14 @@ reads an omitted input, the type's native =emptyValue= applies when
 available. Omitting the greeting's input =name= fails when =message= is
 demanded. In [[file:../examples/interfaces/source-personal-information.nix][personal-information]], omitting =belongings= yields ={ }=
 because its type is =attrsOf str=; a =listOf str= would yield =[ ]=.
+
+A local output is a separate typed option. If an input and output use
+an identical submodule type, returning the merged input unchanged can
+run a nested =apply= twice or redefine a read-only default. For example,
+~apply = s: s + "!";~ can turn =foo= into =foo!!=. To expose
+an input already checked by its own type without another submodule
+merge, use =lib.types.raw= for that output. This gives up independent
+output type checking. Bridge forwarding already uses raw outputs.
 
 ** Contributing inputs
 
@@ -599,7 +650,12 @@ Both fields are required. The request takes no =pkgs= or =extraSpecialArgs=.
 You can publish the same host for different platforms. SNCS passes
 the initial package set to Home Manager. Select any overlay features on
 this standalone host. Callbacks requesting =pkgs= receive the effective
-Home Manager package set, including those overlays.
+Home Manager package set, including those overlays. The effective
+=pkgs.stdenv.hostPlatform.system= must match the request. Changing it
+through =nixpkgs.system=, even with =mkForce=, fails the standalone
+home's platform check. The check concerns the package set. It does not
+inspect a replacement for Home Manager's internal =home.activationPackage=.
+Let Home Manager generate the activation package.
 
 The same key can appear in =nixosConfigurations= and =homeConfigurations=.
 Consumers may also define their own homes alongside SNCS homes under
@@ -667,9 +723,9 @@ The result is =/etc/profiles/per-user/alice=.
 =mkBridge= requires =name=, =host= and =user=. The only optional field,
 =forward=, is a list of interface names that defaults to =[ ]=. The
 bridge name, host reference and interface names follow the usual SNCS
-rules: each must be nonempty and must not start with an underscore.
-=user= is a nonempty NixOS account key, not an SNCS identifier. Both
-the constructor and the consumer reject unknown fields and =_module=.
+[[*Naming conventions][naming rules]]. The =user= field holds a NixOS account key, so it can
+start with an underscore. Both the constructor and the consumer reject
+unknown fields and =_module=.
 
 Select =alice-home= in the NixOS host's =features= list. The bridge looks
 up the registered =homeManager= host =personal= and embeds its modules
@@ -678,18 +734,30 @@ adds no entry to =homeConfigurations=.
 
 Only NixOS hosts may select bridges. Bridge names share the feature
 namespace. Repeating a name selects it once. Two distinct bridges on
-the same parent cannot bind the same account key.
+the same parent cannot bind the same account key or resolve to the
+same login name. Home Manager uses the login name to identify the
+activation service, and NixOS uses it for the per-user profile.
 
 ** Account and packages
 
 Define a valid =users.users.alice= account on the parent. Contributing
 packages alone does not satisfy NixOS account requirements.
-Home Manager inherits the account's =name= and =home=. A home that you
-also publish standalone may set matching values explicitly. A NixOS
-assertion checks the final =home.username= and =home.homeDirectory=
-against the account, even if a feature uses =lib.mkForce=. The account
-key need not be the login name: if =users.users.alice.name= is =alicia=,
-the expected username is =alicia=.
+Home Manager inherits the login name, home directory and any assigned
+UID. SNCS checks the final =home.username=, =home.homeDirectory= and
+=home.uid= against the account, even if a feature uses =lib.mkForce=.
+Leave the UID unset on both sides for dynamic allocation. A UID set on
+only one side fails the check. The account key need not be the login
+name: if =users.users.alice.name= is =alicia=, the expected username is
+=alicia=.
+
+The duplicate account key check runs during host selection. The login
+and identity checks are ordinary NixOS assertions. Forcing a home value
+does not suppress them, but replacing the entire =assertions= list with
+~lib.mkForce [ ]~ discards them along with other native checks.
+
+SNCS leaves account creation to NixOS. Setting =enable= to false on an
+account does not turn off its bridge. Omit the bridge from the host's
+feature list if the home should not be activated.
 
 When a host selects one or more bridges, SNCS imports Home Manager's
 NixOS integration once for the host. Both settings apply to all homes
@@ -700,7 +768,8 @@ managed by that integration:
   of =nixpkgs.overlays= and =nixpkgs.config= in this mode.
 - =home-manager.useUserPackages= installs each home's packages through
   =users.users.<user>.packages=. Keep declaring packages in
-  =home.packages= as usual.
+  =home.packages= as usual. Forcing the NixOS account's package list
+  to an empty list also removes the Home Manager package environment.
 
 Neither setting affects standalone publication. SNCS adds no integration
 module to a parent that selects no bridges.
