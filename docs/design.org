@@ -182,13 +182,29 @@ In B, =demo= is the output name, =work= is the host declaration, and
 =laptop= is the native hostname. The example evaluates settings; a
 bootable machine still needs boot and filesystem configuration.
 
-** Provider compatibility
+** Compatibility
 
-Before the first release, SNCS makes no compatibility guarantees across
-revisions. The consumer checks the full provider schema, including fields
-filled in by defaults. It rejects unknown fields even when empty. For
-example, a consumer without bridge support rejects ~bridges = [ ];~.
-Upgrade the consumer first or pin both flakes to the same revision.
+Before 1.0.0, patch releases preserve the documented public API. Minor
+releases may introduce breaking changes. From 1.0.0 onward, SNCS follows
+[[https://semver.org/spec/v2.0.0.html][Semantic Versioning]]. The release notes document breaking changes.
+
+The public API covers =flakeModules.default=, the five constructors,
+feature callbacks, interface contributions, bridge forwarding, the
+publication options and the registration format exchanged through
+=flake.sncs= and =sncs.providers=. These guarantees exclude internal
+helpers, undocumented behavior, upstream dependencies and user code.
+
+Within a minor release series, providers and consumers can exchange
+registrations in either direction. For example, 0.1.0 and 0.1.2 can each
+read the other's registrations. Before 1.0.0, SNCS does not guarantee
+compatibility across minor releases.
+
+The consumer checks the full provider schema, including fields filled
+in by defaults. Even an optional field can break compatibility if the
+provider exports it by default. For example, a consumer without bridge
+support rejects ~bridges = [ ];~.
+
+We recommend using the same SNCS revision in both flakes.
 
 When A declares an input named =sncs=, B can share its own SNCS revision
 with A by setting this in B's =flake.nix=:
