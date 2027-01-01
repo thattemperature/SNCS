@@ -4,21 +4,165 @@
 
 #+TITLE: SNCS — Simple Nix Configuration System
 
-SNCS composes NixOS and Home Manager configurations with flake-parts.
-See the [[file:docs/design.org][design and public API]] for usage examples.
+SNCS is a [[https://flake.parts/][flake-parts]] module for composing NixOS and Home Manager
+configurations. Each host lists the features it uses. Each feature
+declares what it needs and which options it writes.
+
+For example, you might run Syncthing as a system service on a server
+and as a user service on a laptop. You can define the shared folders
+in [[file:examples/features/source-syncthing.nix][one feature]], keep the system and user settings alongside each
+other, and let NixOS pass the path to a decrypted key to one user's
+home.
+
+If you only need to share a list of packages, ordinary module imports
+are simpler. SNCS helps when you want to reuse a feature without
+making it depend on how each machine supplies its settings.
+
+*Status:* SNCS is experimental. The API and registration format may
+change. Commit your =flake.lock= so you control when to update.
+
+* Try it without switching your configuration
+
+This example builds a standalone home for Alice on x86-64 Linux. It
+won't activate the home or create a user account. You need Nix with
+=nix-command= and =flakes= enabled.
+
+Save this as =flake.nix= in an empty directory outside a Git
+repository:
+
+#+begin_src nix
+  {
+    inputs.sncs.url = "github:thattemperature/SNCS";
+    inputs.flake-parts.follows = "sncs/flake-parts";
+
+    outputs =
+      inputs:
+      let
+        inherit (inputs.sncs.lib) mkFeature mkHost;
+      in
+      inputs.flake-parts.lib.mkFlake { inherit inputs; } {
+        systems = [ ];
+        imports = [
+          inputs.sncs.flakeModules.default
+
+          (mkFeature {
+            name = "account";
+            nativeWrites = [ "home" ];
+            homeManagerModule = _: {
+              home.username = "alice";
+              home.homeDirectory = "/home/alice";
+              home.stateVersion = "26.05";
+            };
+          })
+
+          (mkFeature {
+            name = "search";
+            nativeWrites = [ "programs" ];
+            homeManagerModule = _: {
+              programs.ripgrep.enable = true;
+            };
+          })
+
+          (mkHost {
+            name = "work";
+            class = "homeManager";
+            features = [
+              "account"
+              "search"
+            ];
+          })
+        ];
+
+        sncs.homeConfigurations.alice = {
+          host = "work";
+          system = "x86_64-linux";
+        };
+      };
+  }
+#+end_src
+
+In SNCS, a /host/ can be a NixOS system or a Home Manager
+configuration. Here, =work= selects two features. The =account=
+feature supplies Alice's home settings, and =search= enables
+ripgrep. The last block publishes =work= as
+=homeConfigurations.alice=.
+
+Build the home and run its copy of ripgrep:
+
+#+begin_src sh
+  nix build .#homeConfigurations.alice.activationPackage
+  ./result/home-path/bin/rg --version
+#+end_src
+
+The second command prints the ripgrep version. You can also inspect
+the option directly:
+
+#+begin_src sh
+  nix eval .#homeConfigurations.alice.config.programs.ripgrep.enable
+#+end_src
+
+This prints =true=. Remove the line containing just ="search"= from
+=features= and run the last command again. It now prints =false=, even
+though =mkFeature= still registers =search=.
+
+Why declare =nativeWrites=? SNCS checks the top-level option name. The
+=search= feature can set options under =programs=, but if it tries to
+set =home.packages=, evaluation fails with ~SNCS: search cannot write
+home~. This check catches mistakes. It doesn't sandbox Nix code.
+
+* How settings reach a service
+
+In the [[file:docs/syncthing.org][Syncthing example]], NixOS decrypts the files and Home Manager
+runs Syncthing. The two configurations share the key path:
+
+- A NixOS feature imports [[file:examples/native-modules/source-agenix.nix][agenix as a native module]] and contributes
+  the runtime paths to a [[file:examples/interfaces/source-syncthing-secrets.nix][typed interface]].
+- A [[file:examples/bridges/source-thattemperature.nix][bridge]] attaches a Home Manager configuration to a NixOS account.
+  It forwards the selected interface outputs to that home as read-only
+  values.
+- The Syncthing feature requests the interface and uses its =key=
+  output to set =services.syncthing.key=. It doesn't need to import
+  agenix.
+
+A standalone home has no NixOS parent. To run Syncthing there, supply
+the paths through a local feature instead.
+
+* Sharing features across flakes
+
+A flake that imports =inputs.sncs.flakeModules.default= exports its
+local registrations as =sncs=. If you add that flake as an input named
+=tools=, set ~sncs.providers = [ inputs.tools.sncs ];~ in your
+flake-parts module. Your hosts can then select those features by name.
+
+Use the same SNCS revision in the provider and the consumer. If both
+call their input =sncs=, you can set ~inputs.tools.inputs.sncs.follows
+= "sncs";~ in the consumer's =flake.nix=.
+
+* Documentation and support
+
+- [[file:docs/design.org][Design and public API]]: define features, publish NixOS systems and
+  standalone homes, or embed a home in NixOS.
+- [[file:docs/architecture.org][Architecture]]: follow a declaration from registration to evaluation.
+- [[file:docs/development.org][Development]]: run the tests and add a regression case. The [[file:docs/helpers.org][helper
+  contracts]] describe the internal API.
+
+To run the full suite, use =nix flake check -L= in the SNCS checkout.
+
+To report a bug, [[https://github.com/thattemperature/SNCS/issues][open an issue]] with a minimal example, the command you
+ran and the error you saw. Omit secrets and private device IDs.
 
 * License
 
 Copyright 2026 thattemperature <thattemperature@gmail.com>.
 
 SNCS is free software. You may redistribute it and modify it under the
-terms of the GNU Lesser General Public License as published by the Free
-Software Foundation, either version 3 of the License or, at your option,
-any later version (=LGPL-3.0-or-later=).
+terms of the GNU Lesser General Public License as published by the
+Free Software Foundation, either version 3 of the License or, at your
+option, any later version (=LGPL-3.0-or-later=).
 
 This license covers the implementation, tests and documentation except
 as noted below. See [[file:COPYING][COPYING]] and [[file:COPYING.LESSER][COPYING.LESSER]] for the full terms.
 
 The files in [[file:examples/][examples/]] and code examples in the documentation are
-licensed separately under the [[file:LICENSE.0BSD][BSD Zero Clause License]] (=0BSD=). You may
-copy, modify and redistribute those examples without attribution.
+licensed separately under the [[file:LICENSE.0BSD][BSD Zero Clause License]] (=0BSD=). You
+may copy, modify and redistribute those examples without attribution.
